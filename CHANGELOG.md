@@ -12,6 +12,16 @@ shell/flow files are listed here, newest first.
   flow snapshot is now preferred for a stage's real step tree and path
   whenever it declares that stage at all, not only for a stage name
   outside the bundled nine.
+- `wolf.digest.json` (cadence-flowtool runs) gains `flow_sha` -- a short
+  content hash of the run's own frozen flow scripts plus its rendered
+  setup/flow yaml, so two runs sharing it used the identical recipe and
+  two that don't changed at least one of flow, setup, or config -- plus
+  relative (never absolute) `report`/`log` pointers on `checks.drc`/
+  `checks.lvs` and each stage. `write_digest` no longer writes a second
+  copy under `<project_root>/shared/wolf-digests/`; collecting digests
+  across a project's own runs is a reader's own job, not wolf's.
+  `tools/wolf_digest_backfill.py` drops its now-removed `--project-root`
+  flag to match.
 
 ## 0.1.4
 

@@ -79,11 +79,17 @@ class CheckReportParsingTests(unittest.TestCase):
             "\n"
             "No DRC violations were found\n",
         )
-        self.assertEqual(genus_run_checks(self.root), {"drc": {"status": "pass", "violations": 0}})
+        self.assertEqual(
+            genus_run_checks(self.root),
+            {"drc": {"status": "pass", "violations": 0, "report": "mydesign.geom.rpt"}},
+        )
 
     def test_an_unconfirmed_nonzero_geom_report_still_parses(self):
         _write(self.root / "mydesign.geom.rpt", "3 DRC violations were found\n")
-        self.assertEqual(genus_run_checks(self.root), {"drc": {"status": "fail", "violations": 3}})
+        self.assertEqual(
+            genus_run_checks(self.root),
+            {"drc": {"status": "fail", "violations": 3, "report": "mydesign.geom.rpt"}},
+        )
 
     def test_an_unrecognized_geom_report_contributes_nothing(self):
         _write(self.root / "mydesign.geom.rpt", "nothing this parser recognizes\n")
@@ -98,7 +104,10 @@ class CheckReportParsingTests(unittest.TestCase):
             "    0 total violation(s)\n"
             "End Summary\n",
         )
-        self.assertEqual(genus_run_checks(self.root), {"lvs": {"status": "pass", "violations": 0}})
+        self.assertEqual(
+            genus_run_checks(self.root),
+            {"lvs": {"status": "pass", "violations": 0, "report": "mydesign.conn.rpt"}},
+        )
 
     def test_a_conn_report_with_net_lines_and_a_nonzero_total_is_a_fail(self):
         _write(
@@ -112,7 +121,10 @@ class CheckReportParsingTests(unittest.TestCase):
             "    2 total violation(s)\n"
             "End Summary\n",
         )
-        self.assertEqual(genus_run_checks(self.root), {"lvs": {"status": "fail", "violations": 2}})
+        self.assertEqual(
+            genus_run_checks(self.root),
+            {"lvs": {"status": "fail", "violations": 2, "report": "mydesign.conn.rpt"}},
+        )
 
     def test_a_conn_report_with_no_total_line_falls_back_to_counting_net_lines(self):
         _write(
@@ -122,7 +134,10 @@ class CheckReportParsingTests(unittest.TestCase):
             "Net A2 dangling Wire at (0, 0) (1, 1) on M1\n"
             "Net A3 dangling Wire at (0, 0) (1, 1) on M1\n",
         )
-        self.assertEqual(genus_run_checks(self.root), {"lvs": {"status": "fail", "violations": 3}})
+        self.assertEqual(
+            genus_run_checks(self.root),
+            {"lvs": {"status": "fail", "violations": 3, "report": "mydesign.conn.rpt"}},
+        )
 
     def test_a_conn_report_with_neither_shape_contributes_nothing(self):
         _write(self.root / "mydesign.conn.rpt", "nothing this parser recognizes\n")
@@ -141,7 +156,9 @@ class CheckReportParsingTests(unittest.TestCase):
             "End Summary\n",
         )
         result = genus_run_checks(self.root)
-        self.assertEqual(result, {"lvs": {"status": "fail", "violations": 1}})
+        self.assertEqual(
+            result, {"lvs": {"status": "fail", "violations": 1, "report": "mydesign.conn.rpt"}},
+        )
         self.assertNotIn("LIBRARYNET_42", json.dumps(result))
         self.assertNotIn("/asic/Library", json.dumps(result))
 
@@ -232,6 +249,46 @@ class BuildDigestTests(unittest.TestCase):
         self.assertEqual(digest["started_at"], "2026-01-01T00:00:00Z")
         self.assertIsNone(digest["ended_at"])
 
+    def test_flow_sha_is_none_with_no_frozen_flow_identity(self):
+        context = _context(self.root, run_directory=self.run_directory)
+        digest = build_digest(context, self.run_directory, run_number="3")
+        self.assertIsNone(digest["flow_sha"])
+
+    def test_flow_sha_is_present_with_a_real_frozen_flow_identity(self):
+        scripts_directory = self.run_directory / "scripts.1"
+        scripts_directory.mkdir()
+        (scripts_directory / "common_flows.tcl").write_text("# v1\n", encoding="utf-8")
+        _write(self.run_directory / "setup.demo_design.yaml", "design: demo_design\n")
+        _write(self.run_directory / "flow.demo_design.yaml", "flow_current: block\n")
+        manifest = {
+            "backend": {"name": "cadence-flowtool"}, "environment": "demo",
+            "scripts_directory": str(scripts_directory),
+            "design": {"name": "demo_design"},
+        }
+        (self.run_directory / "wolf.resolved.yaml").write_text(json.dumps(manifest), encoding="utf-8")
+        context = _context(self.root, run_directory=self.run_directory)
+        digest = build_digest(context, self.run_directory, run_number="3")
+        self.assertIsNotNone(digest["flow_sha"])
+        self.assertEqual(len(digest["flow_sha"]), 12)
+
+        # Changing the frozen flow Tcl changes the sha; changing
+        # nothing reproduces the same one.
+        before = digest["flow_sha"]
+        digest_again = build_digest(context, self.run_directory, run_number="3")
+        self.assertEqual(digest_again["flow_sha"], before)
+        (scripts_directory / "common_flows.tcl").write_text("# v2 -- changed\n", encoding="utf-8")
+        digest_changed = build_digest(context, self.run_directory, run_number="3")
+        self.assertNotEqual(digest_changed["flow_sha"], before)
+
+    def test_a_stages_own_flowtool_log_is_pointed_at_by_relative_name(self):
+        (self.run_directory / "flowtool.syn_generic.log").write_text("log text\n", encoding="utf-8")
+        context = _context(self.root, run_directory=self.run_directory)
+        digest = build_digest(context, self.run_directory, run_number="3")
+        syn_generic = next(stage for stage in digest["stages"] if stage["name"] == "syn_generic")
+        self.assertEqual(syn_generic["log"], "flowtool.syn_generic.log")
+        syn_map = next(stage for stage in digest["stages"] if stage["name"] == "syn_map")
+        self.assertNotIn("log", syn_map)
+
     def test_qor_metrics_are_tagged_with_their_stage(self):
         _write(
             self.run_directory / "reports" / "postroute" / "area.postroute.rpt",
@@ -252,8 +309,14 @@ class BuildDigestTests(unittest.TestCase):
         )
         context = _context(self.root, run_directory=self.run_directory)
         digest = build_digest(context, self.run_directory, run_number="3")
-        self.assertEqual(digest["checks"]["drc"], {"status": "pass", "violations": 0})
-        self.assertEqual(digest["checks"]["lvs"], {"status": "fail", "violations": 2})
+        self.assertEqual(
+            digest["checks"]["drc"],
+            {"status": "pass", "violations": 0, "report": "mydesign.geom.rpt"},
+        )
+        self.assertEqual(
+            digest["checks"]["lvs"],
+            {"status": "fail", "violations": 2, "report": "mydesign.conn.rpt"},
+        )
 
     def test_a_library_looking_string_never_reaches_the_digest(self):
         _write(
@@ -290,29 +353,22 @@ class WriteDigestTests(unittest.TestCase):
     def test_writes_atomically_into_the_run_directory(self):
         run_directory = self.root / "run"
         run_directory.mkdir()
-        write_digest(run_directory, {"schema": DIGEST_SCHEMA}, design_name="demo")
+        write_digest(run_directory, {"schema": DIGEST_SCHEMA})
         self.assertTrue((run_directory / "wolf.digest.json").is_file())
         # No stray temp file left behind.
         leftovers = [p for p in run_directory.iterdir() if p.name.startswith(".wolf.digest.json.")]
         self.assertEqual(leftovers, [])
 
-    def test_writes_a_second_real_file_under_the_project_shared_folder(self):
+    def test_writes_only_into_the_run_directory_never_elsewhere(self):
+        """Collecting digests across a project's own runs is a reader's
+        own job, not wolf's -- write_digest never writes anywhere but
+        the one run directory it was given."""
         run_directory = self.root / "run"
         run_directory.mkdir()
-        project_root = self.root / "project"
-        write_digest(
-            run_directory, {"schema": DIGEST_SCHEMA, "run_number": "7"},
-            project_root=project_root, design_name="demo_design",
+        write_digest(run_directory, {"schema": DIGEST_SCHEMA, "run_number": "7"})
+        self.assertEqual(
+            [p.name for p in self.root.iterdir()], ["run"],
         )
-        shared_path = project_root / "shared" / "wolf-digests" / "demo_design.7.json"
-        self.assertTrue(shared_path.is_file())
-        self.assertFalse(shared_path.is_symlink())
-
-    def test_no_project_root_skips_the_shared_copy_cleanly(self):
-        run_directory = self.root / "run"
-        run_directory.mkdir()
-        write_digest(run_directory, {"schema": DIGEST_SCHEMA}, design_name="demo")
-        self.assertFalse((self.root / "shared").exists())
 
 
 if __name__ == "__main__":

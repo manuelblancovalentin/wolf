@@ -103,9 +103,12 @@ def build_digest(
     qor: dict[str, dict[str, dict[str, float]]] = {}
     checks: dict[str, dict[str, Any]] = {}
     inferred_stages: set[str] = set()
+    flow_sha: Optional[str] = None
+    stage_log_name = None
     if context.backend == "cadence-flowtool":
         from wolf.backend.cadence_genus import (
-            genus_run_checks, genus_run_qor, genus_run_status, rollup_stage_states, stage_attempt_counts,
+            genus_run_checks, genus_run_qor, genus_run_status, rollup_stage_states,
+            run_identity_sha, stage_attempt_counts,
         )
         attempts = stage_attempt_counts(run_directory)
         qor = genus_run_qor(run_directory)
@@ -116,6 +119,8 @@ def build_digest(
         # rollup_stage_states's own docstring.
         _, raw_states = genus_run_status(run_directory)
         rollup_stage_states(raw_states, inferred=inferred_stages, run_directory=run_directory)
+        flow_sha = run_identity_sha(run_directory)
+        stage_log_name = "flowtool.{stage}.log".format
 
     stages = []
     metrics: list[dict[str, Any]] = []
@@ -124,13 +129,18 @@ def build_digest(
         stage_attempts = attempts.get(stage.name)
         if stage_attempts is None:
             stage_attempts = 0 if digest_status == "pending" else 1
-        stages.append({
+        stage_entry = {
             "name": stage.name,
             "status": digest_status,
             "attempts": stage_attempts,
             "elapsed_seconds": stage.elapsed_seconds,
             "inferred": stage.name in inferred_stages,
-        })
+        }
+        if stage_log_name is not None:
+            log_path = run_directory / stage_log_name(stage=stage.name)
+            if log_path.is_file():
+                stage_entry["log"] = log_path.name
+        stages.append(stage_entry)
         for kind, fields in qor.get(stage.name, {}).items():
             for key, value in fields.items():
                 mapped = _STAGE_QOR_METRIC_MAP.get(key)
@@ -158,6 +168,7 @@ def build_digest(
         "run_number": run_number,
         "started_at": started_at,
         "ended_at": ended_at,
+        "flow_sha": flow_sha,
         "stages": stages,
         "metrics": metrics,
         "checks": checks,
@@ -165,25 +176,12 @@ def build_digest(
     return _trim_to_size_cap(digest)
 
 
-def write_digest(
-    run_directory: Path,
-    digest: dict[str, Any],
-    *,
-    project_root: Optional[Path] = None,
-    design_name: Optional[str] = None,
-) -> None:
-    """Write the digest atomically into the run folder, and -- when the
-    project root is known -- a second atomic copy under
-    `<project_root>/shared/wolf-digests/`, named by design and run
-    number so a later run never overwrites an earlier one's published
-    copy. Both are real files, never links, per the owner's own
-    instruction."""
+def write_digest(run_directory: Path, digest: dict[str, Any]) -> None:
+    """Write the digest atomically into the run folder -- a real file,
+    never a link. Collecting digests across a project's own runs is a
+    reader's own job, not wolf's; wolf only ever writes into the one
+    run directory it was given."""
     _atomic_write_json(run_directory / "wolf.digest.json", digest)
-    if project_root is None or not design_name:
-        return
-    run_number = digest.get("run_number") or "0"
-    shared_path = Path(project_root) / "shared" / "wolf-digests" / f"{design_name}.{run_number}.json"
-    _atomic_write_json(shared_path, digest)
 
 
 def now_iso() -> str:

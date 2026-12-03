@@ -2801,6 +2801,68 @@ class FlowIdentityTests(unittest.TestCase):
             case.tearDown()
 
 
+class RunIdentitySha(unittest.TestCase):
+    """run_identity_sha -- a short content hash of a run's own frozen
+    flow scripts + rendered setup/flow yaml, so an external tool can
+    tell consecutive runs of the same environment apart from a real
+    recipe change without diffing file contents itself."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="wolf-run-identity-sha-")
+        self.root = Path(self.temporary.name)
+        self.run_directory = self.root / "work" / "demo.1"
+        self.run_directory.mkdir(parents=True)
+        self.scripts_directory = self.run_directory / "scripts.1"
+        self.scripts_directory.mkdir()
+        (self.scripts_directory / "common_flows.tcl").write_text("# v1\n", encoding="utf-8")
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def _write_manifest(self, **extra) -> None:
+        manifest = {"scripts_directory": str(self.scripts_directory), "design": {"name": "demo"}}
+        manifest.update(extra)
+        (self.run_directory / "wolf.resolved.yaml").write_text(
+            yaml.safe_dump(manifest), encoding="utf-8",
+        )
+
+    def test_no_manifest_at_all_returns_none(self):
+        from wolf.backend.cadence_genus import run_identity_sha
+        self.assertIsNone(run_identity_sha(self.run_directory))
+
+    def test_a_real_manifest_returns_a_short_hash(self):
+        from wolf.backend.cadence_genus import run_identity_sha
+        self._write_manifest()
+        sha = run_identity_sha(self.run_directory)
+        self.assertIsNotNone(sha)
+        self.assertEqual(len(sha), 12)
+
+    def test_the_same_inputs_reproduce_the_same_hash(self):
+        from wolf.backend.cadence_genus import run_identity_sha
+        self._write_manifest()
+        self.assertEqual(run_identity_sha(self.run_directory), run_identity_sha(self.run_directory))
+
+    def test_a_changed_flow_script_changes_the_hash(self):
+        from wolf.backend.cadence_genus import run_identity_sha
+        self._write_manifest()
+        before = run_identity_sha(self.run_directory)
+        (self.scripts_directory / "common_flows.tcl").write_text("# v2 -- changed\n", encoding="utf-8")
+        self.assertNotEqual(run_identity_sha(self.run_directory), before)
+
+    def test_a_changed_rendered_setup_yaml_changes_the_hash(self):
+        from wolf.backend.cadence_genus import run_identity_sha
+        self._write_manifest()
+        (self.run_directory / "setup.demo.yaml").write_text("a: 1\n", encoding="utf-8")
+        before = run_identity_sha(self.run_directory)
+        (self.run_directory / "setup.demo.yaml").write_text("a: 2\n", encoding="utf-8")
+        self.assertNotEqual(run_identity_sha(self.run_directory), before)
+
+    def test_no_scripts_directory_at_all_returns_none(self):
+        from wolf.backend.cadence_genus import run_identity_sha
+        self._write_manifest(scripts_directory=str(self.root / "does-not-exist"))
+        self.assertIsNone(run_identity_sha(self.run_directory))
+
+
 class GenusTclListQuotingTests(GenusFixtureTestCase):
     """Regression coverage for the real production bug where every
     `$::wolf_*` list variable in the old flow-config.tcl (and mmmc.tcl's

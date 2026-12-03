@@ -22,7 +22,7 @@ in bytes. Never a metric value, a report line, or any path beyond the
 one the caller already gave it.
 
 Usage:
-    wolf_digest_backfill.py RUN_DIR [RUN_DIR ...] [--project-root PATH]
+    wolf_digest_backfill.py RUN_DIR [RUN_DIR ...]
 """
 
 from __future__ import annotations
@@ -70,7 +70,7 @@ def _run_number(run_directory: Path, design: str) -> str:
     return name[len(prefix):] if design and name.startswith(prefix) else name
 
 
-def backfill_one(run_directory: Path, *, project_root: Path | None) -> dict:
+def backfill_one(run_directory: Path) -> dict:
     from wolf.digest import build_digest, write_digest
 
     design, process, backend = _identity_from_resolved_manifest(run_directory)
@@ -86,7 +86,7 @@ def backfill_one(run_directory: Path, *, project_root: Path | None) -> dict:
     )
     run_number = _run_number(run_directory, design or "")
     digest = build_digest(context, run_directory, run_number=run_number)
-    write_digest(run_directory, digest, project_root=project_root, design_name=design)
+    write_digest(run_directory, digest)
 
     stage_counts: dict[str, int] = {}
     for stage in digest["stages"]:
@@ -106,16 +106,12 @@ def backfill_one(run_directory: Path, *, project_root: Path | None) -> dict:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_directories", nargs="+", help="one or more existing run directories")
-    parser.add_argument(
-        "--project-root", help="also write the shared/wolf-digests/ copy under this project root",
-    )
     args = parser.parse_args(argv)
-    project_root = Path(args.project_root).expanduser().resolve() if args.project_root else None
 
     for raw in args.run_directories:
         run_directory = Path(raw).expanduser().resolve()
         try:
-            summary = backfill_one(run_directory, project_root=project_root)
+            summary = backfill_one(run_directory)
         except Exception as error:  # noqa: BLE001 - report and continue with the next run
             print(f"{run_directory}: FAILED ({type(error).__name__})")
             continue

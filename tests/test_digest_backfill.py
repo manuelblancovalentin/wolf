@@ -61,12 +61,11 @@ class DigestBackfillTests(unittest.TestCase):
         self.assertIn("FAILED", result.stdout)
         self.assertTrue((self.run_directory / "wolf.digest.json").is_file())
 
-    def test_project_root_also_writes_the_shared_copy(self):
-        project_root = self.root / "project"
-        result = self._run(str(self.run_directory), "--project-root", str(project_root))
+    def test_writes_only_into_the_run_directory(self):
+        result = self._run(str(self.run_directory))
         self.assertEqual(result.returncode, 0, msg=result.stderr)
-        shared = project_root / "shared" / "wolf-digests" / "mydesign.3.json"
-        self.assertTrue(shared.is_file())
+        self.assertFalse((self.root / "shared").exists())
+        self.assertFalse((self.root / "workspace" / "shared").exists())
 
 
 if __name__ == "__main__":

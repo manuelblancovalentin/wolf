@@ -87,6 +87,8 @@ Backend-local responsibilities include dependency validation, ORFS configuration
 
 Exit criterion: WOLF can prepare and launch an ORFS run through the same small backend seam without Cadence-specific branches entering generic run management.
 
+**Known TODO:** `wolf.digest.json` (see `docs/DIGEST.md`) is only ever written for the Cadence Flowtool backend -- `_update_run_digest` is called from `run_genus` alone, with no equivalent hook anywhere in the ORFS backend. An ORFS run today has no digest file at all. Needs its own `build_digest`/`write_digest` call site once ORFS backend work resumes.
+
 ### 5. Establish the golden Ibex + ASAP7 regression
 
 Reproduce the known-good research baseline:

@@ -1984,7 +1984,10 @@ def genus_run_checks(run_directory: Path) -> dict[str, dict[str, Any]]:
         for candidate in candidates:
             parsed = _cached_qor_parse(candidate, parser)
             if parsed is not None:
-                result[kind] = parsed
+                # A pointer to the real report, relative to the run
+                # directory -- never an absolute path (see digest.py's
+                # own module docstring on what never reaches a digest).
+                result[kind] = {**parsed, "report": candidate.name}
                 break
     return result
 
@@ -2089,6 +2092,44 @@ def bundled_flow_digest() -> str:
     exactly the case this was built under."""
     flow_root = builtin_flow_root("cadence-genus")
     return _digest([flow_root / name for name in _FLOW_SCRIPT_NAMES])[:12]
+
+
+def run_identity_sha(run_directory: Path) -> Optional[str]:
+    """A short content hash identifying this run's own frozen recipe --
+    its flow scripts snapshot (scripts_directory), rendered
+    setup.<design>.yaml, and rendered flow.<design>.yaml. Two runs
+    sharing this hash used the identical flow, setup, and config;
+    two that don't diverged in at least one of them -- a quick way for
+    an external tool to tell consecutive runs of the same environment
+    apart from a real recipe change, without comparing file contents
+    itself. Deliberately excludes anything run-directory- or
+    run-number-specific (paths, timestamps): re-running the same
+    environment unchanged reproduces the same hash. None when the run
+    has no frozen manifest, or none of the three inputs exist."""
+    manifest_path = run_directory / "wolf.resolved.yaml"
+    try:
+        manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return None
+    if not isinstance(manifest, dict):
+        return None
+    files: list[Path] = []
+    scripts_directory = manifest.get("scripts_directory")
+    if scripts_directory:
+        scripts_path = Path(scripts_directory)
+        if scripts_path.is_dir():
+            files.extend(sorted(path for path in scripts_path.iterdir() if path.is_file()))
+    design = manifest.get("design")
+    design_name = design.get("name") if isinstance(design, dict) else None
+    if design_name:
+        for candidate in (
+            run_directory / f"setup.{design_name}.yaml", run_directory / f"flow.{design_name}.yaml",
+        ):
+            if candidate.is_file():
+                files.append(candidate)
+    if not files:
+        return None
+    return _digest(files)[:12]
 
 
 _CREATE_FLOW_STEP_RE = re.compile(r"create_flow_step\s+-name\s+(\S+)[^{]*\{")
@@ -3302,10 +3343,9 @@ def run_genus(
 
 
 def _update_run_digest(context: ResolvedContext, run_directory: Path, run_tag: str, *, ended: bool = False) -> None:
-    """Refresh `wolf.digest.json` (and its `shared/wolf-digests/` copy,
-    when the environment has a known project root) after every stage --
-    best-effort: a digest failure must never fail a real Flowtool run,
-    so any exception here is swallowed, not raised."""
+    """Refresh `wolf.digest.json` after every stage -- best-effort: a
+    digest failure must never fail a real Flowtool run, so any
+    exception here is swallowed, not raised."""
     try:
         from wolf.digest import build_digest, now_iso, write_digest
 
@@ -3322,9 +3362,6 @@ def _update_run_digest(context: ResolvedContext, run_directory: Path, run_tag: s
             started_at=existing_started_at or now_iso(),
             ended_at=now_iso() if ended else None,
         )
-        write_digest(
-            run_directory, digest,
-            project_root=context.project_root, design_name=context.design_name,
-        )
+        write_digest(run_directory, digest)
     except Exception:
         pass
