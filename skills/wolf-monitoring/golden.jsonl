@@ -3,3 +3,4 @@
 {"id": "skill-wolf-monitoring-processes", "cat": "skills", "q": "How do I see which real process is working on a WOLF run and how much memory it is using?", "facts": ["Processes", "PID", "GiB"], "pages": ["skills/wolf-monitoring"]}
 {"id": "skill-wolf-monitoring-orphan", "cat": "skills", "q": "What does ORPHAN mean next to a process in WOLF's run status?", "facts": ["run directory deleted"], "pages": ["skills/wolf-monitoring"]}
 {"id": "skill-wolf-monitoring-fuller-view", "cat": "skills", "q": "Is there a fuller view of a WOLF run than wolf status?", "facts": ["wolf monitor"], "pages": ["skills/wolf-monitoring"]}
+{"id": "skill-wolf-monitoring-snapshot", "cat": "skills", "q": "How do I get a self-contained bundle of a WOLF run for an external tool to parse?", "facts": ["wolf snapshot", "stdout"], "pages": ["skills/wolf-monitoring"]}

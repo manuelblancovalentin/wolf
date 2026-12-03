@@ -86,10 +86,19 @@ commented file WOLF generates and keeps updated (see
 extended by a project's own flow package). `wolf info`/`env describe`
 don't show its contents; read the file itself, or `wolf env menu`.
 
+## How do I get a full bundle for one run, not just the environment's own config?
+`wolf env describe` only covers the environment's own declared config. For
+a self-contained bundle about a specific *run* -- identity, that config,
+resolved inputs with checksums, and each stage's real output/report files,
+for an external tool to parse -- see `skills/wolf-monitoring`'s `wolf
+snapshot`. Don't confuse it with `wolf flow snapshot` below, which is a
+different command that copies flow scripts, not run state.
+
 ## What does this skill not cover?
 Creating or editing an environment (`skills/wolf-new-environment`); running a
-flow (`skills/wolf-run-flow`); the vendor tool behind a backend (its own
-documentation).
+flow (`skills/wolf-run-flow`); watching a run or getting a full per-run
+bundle (`skills/wolf-monitoring`); the vendor tool behind a backend (its
+own documentation).
 
 ## Commands in this skill
 * `wolf env list` -- read-only.

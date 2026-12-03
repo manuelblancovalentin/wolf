@@ -3,3 +3,4 @@
 {"id": "skill-wolf-environments-sanitized", "cat": "skills", "q": "How do I get a sanitized, shareable description of a WOLF environment?", "facts": ["wolf env describe", "<library>"], "pages": ["skills/wolf-environments"]}
 {"id": "skill-wolf-environments-backends", "cat": "skills", "q": "What backends does WOLF support for running a flow?", "facts": ["cadence-flowtool", "orfs"], "pages": ["skills/wolf-environments"]}
 {"id": "skill-wolf-environments-proj", "cat": "skills", "q": "How does a WOLF environment relate to a project's proj environment?", "facts": ["proj", "WOLF_ACTIVE_ENV"], "pages": ["skills/wolf-environments"]}
+{"id": "skill-wolf-environments-snapshot-vs-flow-snapshot", "cat": "skills", "q": "What is the difference between wolf snapshot and wolf flow snapshot?", "facts": ["wolf snapshot", "wolf flow snapshot", "run state"], "pages": ["skills/wolf-environments"]}

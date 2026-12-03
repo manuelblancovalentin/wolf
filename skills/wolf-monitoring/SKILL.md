@@ -64,6 +64,17 @@ Exactly like a clean failure -- see `skills/wolf-run-failures` and
 `skills/wolf-run-flow`'s "How do I rerun from a failed step?": `wolf run
 --environment <environment> -from <stalled stage>`.
 
+## How do I hand a run's full state to an external tool?
+`wolf status --json` is point-in-time stage status. For a self-contained
+bundle an external tool can parse on its own -- identity, the
+environment's current sanitized config, resolved inputs with checksums,
+and each stage's real output/report files -- use:
+```bash
+wolf snapshot --run <path> --json > snapshot.json
+```
+Like `wolf status`, this only ever prints to stdout; wolf never writes it
+anywhere on its own. See `docs/SNAPSHOT.md` for the schema.
+
 ## What does this skill not cover?
 Reading a *failure* message (`skills/wolf-run-failures`); running the flow in
 the first place (`skills/wolf-run-flow`); a dashboard across many unrelated
@@ -75,5 +86,7 @@ tries to be.
 * `wolf status [--environment <name> | --run <path>] [--json] [--watch]`
   -- read-only.
 * `wolf monitor [--environment <name> | --run <path>]` -- read-only.
+* `wolf snapshot [--environment <name> | --run <path>] [--json]` --
+  read-only; never writes anywhere, prints to stdout only.
 * `wolf run --environment <name> -from <stage>` -- not read-only; reruns
   from the named stage (see `skills/wolf-run-flow`).
