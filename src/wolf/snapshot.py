@@ -1,0 +1,283 @@
+"""A read-only, on-demand bundle for one WOLF run: identity, resolved
+configuration, real inputs (with checksums), real outputs/reports
+(attributed to the stage that produced them, by filename convention),
+and per-stage status/metrics/checks. Schema ``wolf.snapshot/v1``. See
+docs/SNAPSHOT.md.
+
+This module never writes anything -- `wolf snapshot` only ever prints
+to stdout (see `wolf.commands.snapshot`); where that output goes from
+there (a terminal, `> file.json`, a pipe) is the caller's own shell,
+never wolf's choice. Contrast `wolf.digest`, which *is* written
+automatically by wolf during a run -- this module deliberately has no
+analogous write path at all.
+
+Not a dependency graph: stage order here is a linear sequence (this
+run's own real stage order, see `Backend.stages`), each annotated with
+whichever output/report files its own name matches by convention.
+Nothing in WOLF records which specific output file fed which specific
+later stage as an input -- Flowtool's own checkpointing handles that
+invisibly to WOLF -- so this never claims a true DAG. See the
+`limitations` key in the assembled document.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
+from typing import Any, Optional
+
+from wolf import __version__
+from wolf.status import load_resolved_manifest
+
+SNAPSHOT_SCHEMA = "wolf.snapshot/v1"
+
+_LIMITATIONS = {
+    "dependency_graph": (
+        "stage order is a linear sequence (this run's own real flow "
+        "order); no file-level edge recording which specific output "
+        "fed which later stage as an input exists anywhere wolf can "
+        "read, so this is not a true dependency graph."
+    ),
+    "config": (
+        "the config section is the environment's current declared "
+        "configuration, re-read at snapshot time -- wolf does not "
+        "persist a point-in-time copy of resolved environment "
+        "variables at run start, so this may have drifted from "
+        "whatever was actually in effect when the run itself started."
+    ),
+}
+
+
+def _identity_from_path(run_directory: Path) -> tuple[Optional[str], Optional[str]]:
+    """`<workspace>/<design>/<design>.<process>/<design>.<N>` -- the
+    one real on-disk convention `resolve_context` itself builds.
+    Parsed from directory names only, nothing opened."""
+    process_directory = run_directory.parent
+    design_directory = process_directory.parent
+    design = design_directory.name or None
+    process_dir_name = process_directory.name
+    prefix = f"{design}." if design else ""
+    process = (
+        process_dir_name[len(prefix):] if design and process_dir_name.startswith(prefix) else None
+    )
+    return design, process
+
+
+def resolve_run_identity(run_directory: Path, manifest: dict[str, Any]) -> SimpleNamespace:
+    """A minimal, duck-typed stand-in for `ResolvedContext`, enough for
+    `wolf.digest.build_digest` -- `wolf.resolved.yaml` has no top-level
+    `process` key at all (only `design.name`/`design.top`,
+    `technology.*`, `packages`, `flow`, `backend.name`), so `process`
+    always comes from the run directory's own path shape, never the
+    manifest."""
+    design = manifest.get("design")
+    design_name = design.get("name") if isinstance(design, dict) else None
+    path_design, path_process = _identity_from_path(run_directory)
+    design_name = design_name or path_design
+    backend_data = manifest.get("backend")
+    backend = backend_data.get("name") if isinstance(backend_data, dict) else None
+    return SimpleNamespace(
+        design_name=design_name or "unknown", process=path_process or "unknown",
+        backend=backend or "cadence-flowtool", technology=None,
+    )
+
+
+def _relative_posix(path: Path, run_directory: Path) -> str:
+    return PurePosixPath(path.relative_to(run_directory)).as_posix()
+
+
+def attribute_outputs_and_reports(
+    run_directory: Path, design_name: str, stage_names: list[str],
+) -> dict[str, dict[str, list[str]]]:
+    """{stage: {"outputs": [relpaths], "reports": [relpaths]}} for
+    every name in `stage_names` -- `outputs/<design>.<stage>.<ext>`
+    (the real Flowtool export/floorplan naming convention) and
+    `reports/<stage>/*` (already one subdirectory per stage). A file
+    matching neither pattern, or naming a stage not in `stage_names`,
+    is attributed nowhere -- never guessed. Every path returned is
+    relative-POSIX to `run_directory`, never absolute. `outputs/`/
+    `reports/` not existing at all (a run with no frozen manifest, or
+    `wolf run --plan` only) degrades to every stage reporting empty
+    lists, not an error."""
+    result: dict[str, dict[str, list[str]]] = {
+        stage: {"outputs": [], "reports": []} for stage in stage_names
+    }
+    stage_set = set(stage_names)
+
+    outputs_directory = run_directory / "outputs"
+    if outputs_directory.is_dir():
+        prefix = f"{design_name}."
+        for path in sorted(outputs_directory.iterdir()):
+            if not path.is_file() or not path.name.startswith(prefix):
+                continue
+            # "<design>.<stage>.<ext>" -- stage is everything between
+            # the design prefix and the final extension.
+            remainder = path.name[len(prefix):]
+            stage = remainder.rsplit(".", 1)[0] if "." in remainder else remainder
+            if stage in stage_set:
+                result[stage]["outputs"].append(_relative_posix(path, run_directory))
+
+    reports_directory = run_directory / "reports"
+    if reports_directory.is_dir():
+        for stage_dir in sorted(reports_directory.iterdir()):
+            if not stage_dir.is_dir() or stage_dir.name not in stage_set:
+                continue
+            for path in sorted(stage_dir.iterdir()):
+                if path.is_file():
+                    result[stage_dir.name]["reports"].append(_relative_posix(path, run_directory))
+
+    return result
+
+
+def _inputs_section(manifest: dict[str, Any]) -> dict[str, Any]:
+    """A reshape, not a re-derivation -- `wolf.resolved.yaml` already
+    carries sources (with sha256), constraints, technology (with its
+    own checksums), and package revisions; nothing here computes a new
+    checksum or opens a source file."""
+    return {
+        "sources": manifest.get("sources") or [],
+        "constraints": manifest.get("constraints") or {},
+        "technology": manifest.get("technology") or {},
+        "packages": manifest.get("packages") or [],
+    }
+
+
+def _config_section(manifest: dict[str, Any], environment_name: Optional[str]) -> Optional[dict[str, Any]]:
+    """The named environment's *current* declared configuration,
+    sanitized the same way `wolf env describe` already sanitizes it --
+    see `_LIMITATIONS["config"]` for why this is not a point-in-time
+    value frozen at run start. `None` (not an exception) when no
+    environment name is resolvable, or it no longer exists."""
+    name = environment_name or manifest.get("environment")
+    if not name:
+        return None
+    try:
+        from wolf.commands.env import _environment_path
+        from wolf.env_describe import build_description
+        from wolf.environment import (
+            ENVIRONMENT_FILENAME, load_environment, profile_semantics, resolve_stored_path,
+        )
+
+        path = _environment_path(name)
+        if not path.is_dir():
+            return None
+        manifest_path = path / ENVIRONMENT_FILENAME
+        if manifest_path.is_file():
+            profile = load_environment(manifest_path, expected_name=name)
+            semantics = profile_semantics(profile)
+            variables = dict(profile.env_vars or {})
+            project_root = (
+                resolve_stored_path(profile.project_root, profile.path.parent)
+                if profile.project_root else None
+            )
+            design_name = semantics.get("design")
+            process = semantics.get("technology")
+            metal_stack = profile.technology.metal_stack if profile.technology else None
+        else:
+            from wolf.commands.env import _read_variables
+
+            values = dict(_read_variables(path))
+            variables = {
+                key: value for key, value in values.items()
+                if key not in {"DESIGN_NAME", "PROCESS", "METAL_STACK", "PROJ_DIR"}
+            }
+            project_root = Path(values["PROJ_DIR"]).expanduser() if values.get("PROJ_DIR") else None
+            design_name = values.get("DESIGN_NAME")
+            process = values.get("PROCESS")
+            metal_stack = values.get("METAL_STACK")
+        return build_description(
+            name, variables, design_name=design_name, process=process,
+            metal_stack=metal_stack, project_root=project_root,
+        )
+    except Exception:
+        return None
+
+
+def build_snapshot(run_directory: Path, *, environment_name: Optional[str] = None) -> dict[str, Any]:
+    """Assemble the full `wolf.snapshot/v1` document for an existing
+    run -- read-only throughout, safe to call on a run that's still in
+    progress or one that never got past `wolf run --plan`."""
+    from wolf.backend import get_backend
+    from wolf.digest import build_digest
+
+    run_directory = run_directory.expanduser().resolve()
+    manifest = load_resolved_manifest(run_directory)
+    identity = resolve_run_identity(run_directory, manifest)
+
+    digest = build_digest(identity, run_directory, run_number=run_directory.name)
+
+    try:
+        stage_names = list(get_backend(identity.backend).stages(run_directory))
+    except (ValueError, AttributeError, TypeError):
+        stage_names = [stage["name"] for stage in digest["stages"]]
+
+    attribution = attribute_outputs_and_reports(run_directory, identity.design_name, stage_names)
+    stages = [
+        {**stage, **attribution.get(stage["name"], {"outputs": [], "reports": []})}
+        for stage in digest["stages"]
+    ]
+
+    return {
+        "schema": SNAPSHOT_SCHEMA,
+        "wolf_version": __version__,
+        "run": {
+            "directory": str(run_directory),
+            "environment": environment_name or manifest.get("environment"),
+            "design": identity.design_name,
+            "process": identity.process,
+            "backend": identity.backend,
+            "flow_sha": digest.get("flow_sha"),
+        },
+        "config": _config_section(manifest, environment_name),
+        "inputs": _inputs_section(manifest),
+        "stages": stages,
+        "metrics": digest.get("metrics", []),
+        "checks": digest.get("checks", {}),
+        "limitations": _LIMITATIONS,
+    }
+
+
+def render_human(snapshot: dict[str, Any]) -> None:
+    """A readable terminal summary -- a key-value header, a stage
+    table (status/attempts/elapsed/outputs/reports counts), a checks
+    block, and a pointer at the `limitations` key so a human reader
+    sees the same boundary a machine reader gets from the JSON form."""
+    from rich.table import Table
+
+    from wolf import ui
+
+    run = snapshot["run"]
+    ui.key_value("Design", run["design"])
+    ui.key_value("Process", run["process"])
+    ui.key_value("Backend", run["backend"])
+    if run.get("environment"):
+        ui.key_value("Environment", run["environment"])
+    ui.key_value("Run directory", run["directory"])
+    if run.get("flow_sha"):
+        ui.key_value("Flow sha", run["flow_sha"])
+    if snapshot.get("config") is None:
+        ui.key_value("Config", "not resolvable (environment not found)")
+
+    table = Table(show_header=True, header_style="bold cyan", box=None, pad_edge=False)
+    table.add_column("Stage")
+    table.add_column("Status")
+    table.add_column("Attempts", justify="right")
+    table.add_column("Outputs", justify="right")
+    table.add_column("Reports", justify="right")
+    for stage in snapshot["stages"]:
+        table.add_row(
+            stage["name"], stage["status"], str(stage["attempts"]),
+            str(len(stage.get("outputs", ()))), str(len(stage.get("reports", ()))),
+        )
+    ui.console.print(table)
+
+    checks = snapshot.get("checks") or {}
+    if checks:
+        ui.section("Checks")
+        for kind, result in sorted(checks.items()):
+            ui.key_value(kind.upper(), f"{result.get('status')} ({result.get('violations')} violations)")
+
+    ui.console.print(
+        "\n[dim]No dependency graph: stages above are a linear sequence, not a "
+        "file-level DAG -- see the JSON form's own \"limitations\" key.[/dim]"
+    )

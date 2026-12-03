@@ -65,7 +65,11 @@ class RunStatus:
                 "metrics": self.metrics}
 
 
-def _manifest(run: Path) -> dict[str, Any]:
+def load_resolved_manifest(run: Path) -> dict[str, Any]:
+    """This run's own frozen `wolf.resolved.yaml`, or {} if it has none
+    yet (e.g. only `wolf run --plan` has happened so far). Public so
+    other readers of an existing run (see `wolf.snapshot`) share this
+    one parse instead of re-implementing it."""
     path = run / "wolf.resolved.yaml"
     if not path.is_file():
         return {}
@@ -106,7 +110,7 @@ def load_status(run_directory: Path, *, backend_hint: str | None = None) -> RunS
     when the manifest itself has no usable backend name; a run with its
     own real manifest is unaffected."""
     run = run_directory.expanduser().resolve()
-    manifest = _manifest(run)
+    manifest = load_resolved_manifest(run)
     environment = manifest.get("environment")
     backend_data = manifest.get("backend", {})
     backend = backend_data.get("name") if isinstance(backend_data, dict) else None
