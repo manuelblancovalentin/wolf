@@ -3,6 +3,16 @@
 All notable user-visible changes to the installed `wolf` CLI and its bundled
 shell/flow files are listed here, newest first.
 
+## 0.1.5
+
+- `wolf status`/`wolf monitor` no longer show the bundled flow's own step
+  tree, every step marker empty, and a stage stuck reporting "complete"
+  while it was still running, for a project flow that reuses a bundled
+  stage name (e.g. `floorplan`) for one of its own. A run's own frozen
+  flow snapshot is now preferred for a stage's real step tree and path
+  whenever it declares that stage at all, not only for a stage name
+  outside the bundled nine.
+
 ## 0.1.4
 
 - `setup.<design>.yaml` (a design's own Cadence Flowtool tuning knobs) is
