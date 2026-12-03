@@ -1400,17 +1400,18 @@ def genus_run_status(run_directory: Path) -> tuple[str, dict[str, str]]:
         if from_stage in stage_names:
             start = stage_names.index(from_stage)
             end = stage_names.index(to_stage) if to_stage in stage_names else start
-            membership = flow_membership()
+            run_prefixes, run_membership = _run_stage_canonical_path_prefixes(run_directory)
             live_events = genus_run_step_events(run_directory)
             for stage in stage_names[start:end + 1]:
-                # stage_canonical_paths only knows the bundled
-                # "block.<synthesis|implementation>" prefix table --
-                # a stage outside STAGE_ORDER (a project flow's own
-                # extra stage) has no bundled canonical path at all,
-                # so it goes straight to the tolerant fallback below.
-                canonical_paths = (
-                    stage_canonical_paths(stage, membership) if stage in _STAGE_TOPLEVEL_FLOW else ()
-                )
+                # _canonical_paths_for_stage prefers the run's own
+                # frozen flow snapshot for this stage, never the
+                # bundled tree just because the name happens to
+                # collide with a STAGE_ORDER one (see its own
+                # docstring) -- the bundled prefix for a same-named
+                # stage used to match a shared leaf step name like
+                # block_finish by bare name alone, reporting its real
+                # live state under the wrong canonical path.
+                canonical_paths = _canonical_paths_for_stage(stage, run_prefixes, run_membership)
                 matched = False
                 for path in canonical_paths:
                     bare_name = path.rsplit(".", 1)[-1]
@@ -2363,6 +2364,64 @@ def stage_canonical_paths(
     return tuple(paths)
 
 
+def _run_stage_canonical_path_prefixes(
+    run_directory: Optional[Path],
+) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
+    """Once per call (not once per stage): this run's own derived
+    stage order, as a {stage_name: parent_prefix} map (the dotted path
+    *up to but not including* the stage itself, the same shape
+    stage_canonical_paths' own "block.<toplevel>" prefix has) plus the
+    membership tree it was derived from -- ({}, {}) when the run has
+    no frozen flow snapshot at all (an older run, or none yet).
+
+    A stage name appearing more than once in the run's own derived
+    order (ambiguous, see derive_stage_order) keeps only its first
+    occurrence here -- status rollup/display is keyed by bare stage
+    name, one row per name, same limitation -from/-to's own dotted-path
+    disambiguation doesn't need to solve for this."""
+    if run_directory is None:
+        return {}, {}
+    located = _run_flow_root_and_top(run_directory)
+    if located is None:
+        return {}, {}
+    flow_root, top_flow = located
+    membership = flow_membership(flow_root)
+    prefixes: dict[str, str] = {}
+    for spec in derive_stage_order(flow_root, top_flow, membership):
+        prefixes.setdefault(spec.name, spec.path.rsplit(".", 1)[0])
+    return prefixes, membership
+
+
+def _canonical_paths_for_stage(
+    stage: str, run_prefixes: dict[str, str], run_membership: dict[str, tuple[str, ...]],
+) -> tuple[str, ...]:
+    """Every real canonical dotted path for `stage`, preferring the
+    run's own frozen flow snapshot (`run_prefixes`/`run_membership`,
+    see `_run_stage_canonical_path_prefixes`) whenever it declares this
+    stage at all -- never the bundled STAGE_ORDER tree just because
+    `stage`'s own name happens to collide with one of its names.
+    Confirmed real bug this fixes: a project flow reusing a bundled
+    name like "floorplan" has its own real path prefix (e.g.
+    "flow_current.implementation.floorplan", not
+    "block.implementation.floorplan"); using the bundled prefix for a
+    same-named stage matched nothing by real path, and a shared leaf
+    step name (block_start, block_finish, export, lec, ... -- ordinary
+    Flowtool/Innovus step names many flows reuse) could still match by
+    *bare name alone*, reporting the right live state under the wrong
+    (bundled) canonical path while the stage's real steps went
+    unaccounted for -- exactly the "wrong step tree, stuck at complete
+    while still running" symptom this was built against. Falls back to
+    the bundled tree only when the run has no snapshot at all, or its
+    own derived order doesn't include this stage."""
+    if stage in run_prefixes:
+        paths: list[str] = []
+        _expand_canonical_paths(run_prefixes[stage], stage, run_membership, paths)
+        return tuple(paths)
+    if stage in _STAGE_TOPLEVEL_FLOW:
+        return stage_canonical_paths(stage)
+    return ()
+
+
 def flow_step_digests() -> dict[str, str]:
     """A short content hash per real create_flow_step in the bundled
     flow -- lets a run (or a human reading two runs' logs) tell exactly
@@ -2419,7 +2478,7 @@ def _rollup_one_state_tolerant(known: dict[str, str]) -> str:
 
 def rollup_stage_states(
     states: dict[str, str], stages: tuple[str, ...] = STAGE_ORDER,
-    *, inferred: Optional[set[str]] = None,
+    *, inferred: Optional[set[str]] = None, run_directory: Optional[Path] = None,
 ) -> dict[str, str]:
     """Fill in a state for every name in `stages` from the real,
     canonical-path-keyed detail `genus_run_status` reads out of
@@ -2465,18 +2524,19 @@ def rollup_stage_states(
     "skipped by a feature flag" from "skipped for any other reason",
     and never fires for a stage nobody has reached yet, which still
     correctly stays "pending".
+
+    `run_directory`, when given, prefers that run's own frozen flow
+    snapshot for a stage's canonical paths over the bundled tree, even
+    for a stage whose name collides with one of STAGE_ORDER's own --
+    see `_canonical_paths_for_stage`'s own docstring for the real bug
+    this closes.
     """
     rolled = dict(states)
-    membership = flow_membership()
+    run_prefixes, run_membership = _run_stage_canonical_path_prefixes(run_directory)
     for stage in stages:
         if stage in rolled:
             continue
-        # stage_canonical_paths only knows the bundled
-        # "block.<synthesis|implementation>" prefix table -- a stage
-        # outside STAGE_ORDER (a project flow's own extra stage) has
-        # no bundled canonical path at all, so it goes straight to the
-        # tolerant fallback below.
-        canonical_paths = stage_canonical_paths(stage, membership) if stage in _STAGE_TOPLEVEL_FLOW else ()
+        canonical_paths = _canonical_paths_for_stage(stage, run_prefixes, run_membership)
         known = {path: states[path] for path in canonical_paths if path in states}
         if known:
             rolled[stage] = _rollup_one_state(known, len(canonical_paths))
@@ -2537,29 +2597,35 @@ def stage_step_detail(
     never gets one either, since there is no single real "start" for
     an aggregate."""
     run_directory = Path(run_directory)
-    if stage in STAGE_ORDER:
-        prefix = f"block.{_STAGE_TOPLEVEL_FLOW[stage]}.{stage}"
-        if membership is None:
-            membership = flow_membership()
-    else:
-        # A project flow's own extra stage (past STAGE_ORDER) -- its
-        # real membership tree lives in this run's own frozen flow
-        # snapshot, not the bundled one, so its expanded step list
-        # reflects the run's real steps rather than the bundled flow's.
-        located = _run_flow_root_and_top(run_directory)
-        if located is None:
-            return ()
+    # The run's own frozen flow snapshot always wins when it declares
+    # this stage at all -- never the bundled tree just because the
+    # stage's name happens to collide with one of STAGE_ORDER's own
+    # (confirmed real bug: a project flow reusing a bundled name like
+    # "floorplan" has its own real path prefix and its own real
+    # members; using the bundled ones silently showed the wrong step
+    # tree with every state stuck at "pending", see
+    # _canonical_paths_for_stage's own docstring for the same mistake
+    # in status rollup).
+    located = _run_flow_root_and_top(run_directory)
+    spec = None
+    run_membership: dict[str, tuple[str, ...]] = {}
+    if located is not None:
         flow_root, top_flow = located
         run_membership = flow_membership(flow_root)
         spec = next(
             (s for s in derive_stage_order(flow_root, top_flow, run_membership) if s.name == stage),
             None,
         )
-        if spec is None:
-            return ()
+    if spec is not None:
         prefix = spec.path
         if membership is None:
             membership = run_membership
+    elif stage in STAGE_ORDER:
+        prefix = f"block.{_STAGE_TOPLEVEL_FLOW[stage]}.{stage}"
+        if membership is None:
+            membership = flow_membership()
+    else:
+        return ()
     _, states = genus_run_status(run_directory)
     events = genus_run_step_events(run_directory)
     live_elapsed = genus_run_step_elapsed(run_directory)

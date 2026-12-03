@@ -60,7 +60,7 @@ class CadenceFlowtoolBackend(Backend):
         run_directory = Path(run_directory)
         _, states = genus_run_status(run_directory)
         return rollup_stage_states(
-            states, stages=tuple(self.stages(run_directory)),
+            states, stages=tuple(self.stages(run_directory)), run_directory=run_directory,
         )
 
     def extract_metrics(self, run_directory):

@@ -115,7 +115,7 @@ def build_digest(
         # the tolerant (older-flow-revision) fallback -- see
         # rollup_stage_states's own docstring.
         _, raw_states = genus_run_status(run_directory)
-        rollup_stage_states(raw_states, inferred=inferred_stages)
+        rollup_stage_states(raw_states, inferred=inferred_stages, run_directory=run_directory)
 
     stages = []
     metrics: list[dict[str, Any]] = []

@@ -4281,5 +4281,84 @@ class RunPlanStageListTests(GenusFixtureTestCase):
         self.assertNotIn("Stages", output.getvalue())
 
 
+class ProjectFlowStageNameCollisionTests(unittest.TestCase):
+    """Real bug (workspace/handoff/wolf-agent-monitor-step-tree-mismatch.md
+    equivalent): a project flow reusing a bundled STAGE_ORDER name (e.g.
+    "floorplan") has its own real path prefix ("flow_current.
+    implementation.floorplan", not "block.implementation.floorplan")
+    and its own real members -- genus_run_status's live-event overlay,
+    rollup_stage_states, and stage_step_detail must all prefer the
+    run's own frozen flow snapshot for a stage at all, never the
+    bundled tree just because the name collides. A shared leaf step
+    name (block_finish, an ordinary Flowtool/Innovus name many flows
+    reuse) is the sharpest regression case: matching it under the
+    bundled canonical path by bare name alone used to silently stop
+    the real-path tolerant fallback from ever running at all."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="wolf-genus-collision-")
+        self.root = Path(self.temporary.name)
+        self.run_directory = self.root / "work" / "demo.1"
+        self.run_directory.mkdir(parents=True)
+        self.scripts_directory = self.run_directory / "scripts.1"
+        self.scripts_directory.mkdir()
+        (self.scripts_directory / "common_flows.tcl").write_text(
+            "create_flow -name floorplan {block_finish route_power}\n"
+            "create_flow -name implementation -skip_metric {floorplan}\n"
+            "create_flow -name flow_current -skip_metric {implementation}\n",
+            encoding="utf-8",
+        )
+        flow_yaml = self.run_directory / "flow.demo.yaml"
+        flow_yaml.write_text("flow_current: flow_current\n", encoding="utf-8")
+        (self.run_directory / "wolf.resolved.yaml").write_text(
+            yaml.safe_dump({
+                "scripts_directory": str(self.scripts_directory), "flow_yaml": str(flow_yaml),
+            }),
+            encoding="utf-8",
+        )
+        (self.run_directory / "flow.status").write_text(
+            "{script flowtool status invoked arguments "
+            "{-from floorplan -to floorplan -interactive}}\n",
+            encoding="utf-8",
+        )
+        (self.run_directory / "wolf.step-status").write_text(
+            "block_finish|success|1700000000|flow_current.implementation.floorplan.block_finish\n"
+            "route_power|starting|1700000500|flow_current.implementation.floorplan.route_power\n",
+            encoding="utf-8",
+        )
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_genus_run_status_overlays_under_the_runs_own_real_path(self):
+        from wolf.backend.cadence_genus import genus_run_status
+        _, states = genus_run_status(self.run_directory)
+        self.assertEqual(
+            states.get("flow_current.implementation.floorplan.block_finish"), "complete",
+        )
+        self.assertEqual(
+            states.get("flow_current.implementation.floorplan.route_power"), "running",
+        )
+        # The bundled path must never be the one holding the real state.
+        self.assertNotIn("block.implementation.floorplan.block_finish", states)
+
+    def test_rollup_reports_running_not_complete(self):
+        from wolf.backend.cadence_genus import genus_run_status, rollup_stage_states
+        _, states = genus_run_status(self.run_directory)
+        rolled = rollup_stage_states(
+            states, stages=("floorplan",), run_directory=self.run_directory,
+        )
+        self.assertEqual(rolled["floorplan"], "running")
+
+    def test_stage_step_detail_lists_the_runs_own_real_members(self):
+        from wolf.backend.cadence_genus import stage_step_detail
+        detail = stage_step_detail(self.run_directory, "floorplan")
+        labels = [label for label, _, _ in detail]
+        self.assertEqual(labels, ["block_finish", "route_power"])
+        states = {label: state for label, state, _ in detail}
+        self.assertEqual(states["block_finish"], "complete")
+        self.assertEqual(states["route_power"], "running")
+
+
 if __name__ == "__main__":
     unittest.main()
