@@ -162,8 +162,15 @@ def load_status(run_directory: Path, *, backend_hint: str | None = None) -> RunS
     def _stage_result(name: str) -> StageResult:
         if name in recorded:
             return recorded[name]
-        state = inferred.get(name, "unknown" if inferred else "pending")
-        return StageResult(name, state, stage_elapsed.get(name))
+        # A backend's own `inferred` mapping only ever carries an entry
+        # for a stage it has real evidence about; one simply absent
+        # from it (whether `inferred` itself is empty or has entries
+        # for other stages) has no evidence yet, full stop -- "pending",
+        # never "unknown" (confirmed real: a project flow with several
+        # extra stages past the one currently running had every one of
+        # them read as "unknown" just because an earlier stage happened
+        # to be resolved).
+        return StageResult(name, inferred.get(name, "pending"), stage_elapsed.get(name))
 
     stages = tuple(_stage_result(name) for name in expected)
     if not expected:
@@ -200,8 +207,6 @@ def load_status(run_directory: Path, *, backend_hint: str | None = None) -> RunS
         state = "completed"
     elif any(stage.status in {"complete", "running"} for stage in stages):
         state = "partial/incomplete"
-    elif any(stage.status == "unknown" for stage in stages):
-        state = "unknown"
     else:
         state = "not started"
     failed = next((stage.name for stage in stages if stage.status == "failed"), None)

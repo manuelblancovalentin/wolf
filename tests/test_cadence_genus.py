@@ -4422,5 +4422,208 @@ class ProjectFlowStageNameCollisionTests(unittest.TestCase):
         self.assertEqual(states["route_power"], "running")
 
 
+class FlowkitYamlFlowTests(unittest.TestCase):
+    """Real bug: CERN's hep-digital-flow-tsmc-28nm recipe (and any other
+    Flowkit-style project flow) declares its flow structure directly in
+    the rendered flow.<design>.yaml's own `flows:` key (steps nested as
+    single-key mappings), with `flow_current:` itself a YAML list of
+    several top flows run in sequence -- not WOLF's bundled Tcl
+    `create_flow` convention at all. The run's own snapshotted scripts
+    directory has no `create_flow` calls whatsoever for this kind of
+    project, so flow_membership's Tcl scan finds nothing, and
+    flow_current_name's old string-only handling silently returned "-"
+    (the first token after the YAML list's own newline) as the top flow
+    name. Both together left every stage showing the bundled tree, or
+    nothing at all, for a real live run (efpga_fabric.10) stuck at
+    "prects" -- the real stage whose real own members (block_start,
+    init_innovus, init_design_requirements, add_clock_spec, ...,
+    block_finish, report_place_subflow) this fixture mirrors exactly."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="wolf-genus-flowkit-")
+        self.root = Path(self.temporary.name)
+        self.run_directory = self.root / "work" / "efpga_fabric.10"
+        self.run_directory.mkdir(parents=True)
+        self.scripts_directory = self.run_directory / "scripts.1"
+        self.scripts_directory.mkdir()
+        # Deliberately no create_flow at all -- this project's own flow
+        # structure lives entirely in flow.efpga_fabric.yaml below.
+        (self.scripts_directory / "common_flows.tcl").write_text(
+            "# no create_flow here -- Flowkit declares flows in YAML\n", encoding="utf-8",
+        )
+        flow_yaml = self.run_directory / "flow.efpga_fabric.yaml"
+        flow_yaml.write_text(
+            "flow_current:\n"
+            "  - synthesis\n"
+            "  - implementation\n"
+            "flows:\n"
+            "  synthesis:\n"
+            "    args: -tool genus -skip_metric -tool_options -disable_user_startup\n"
+            "    steps:\n"
+            "      - syn_generic:\n"
+            "          steps:\n"
+            "            - block_start:\n"
+            "            - block_finish:\n"
+            "      - syn_map:\n"
+            "          steps:\n"
+            "            - block_start:\n"
+            "            - block_finish:\n"
+            "  implementation:\n"
+            "    args: -tool innovus -skip_metric -tool_options -disable_user_startup\n"
+            "    steps:\n"
+            "      - floorplan:\n"
+            "          steps:\n"
+            "            - block_start:\n"
+            "            - block_finish:\n"
+            "      - prects:\n"
+            "          steps:\n"
+            "            - block_start:\n"
+            "            - init_innovus:\n"
+            "            - init_design_requirements:\n"
+            "            - add_clock_spec:\n"
+            "            - cts_manage_skew_groups:\n"
+            "            - add_clock_route_types:\n"
+            "            - commit_route_types:\n"
+            "            - convert_lib_clock_tree_latencies:\n"
+            "            - run_place_opt:\n"
+            "            - block_finish:\n"
+            "            - report_place_subflow:\n"
+            "      - cts:\n"
+            "          steps:\n"
+            "            - block_start:\n"
+            "            - block_finish:\n",
+            encoding="utf-8",
+        )
+        (self.run_directory / "wolf.resolved.yaml").write_text(
+            yaml.safe_dump({
+                "scripts_directory": str(self.scripts_directory), "flow_yaml": str(flow_yaml),
+            }),
+            encoding="utf-8",
+        )
+        (self.run_directory / "flow.status").write_text(
+            "{script flowtool status invoked arguments "
+            "{-from prects -to prects -interactive}}\n"
+            "{status complete time 1700000000 errors {} "
+            "steps_run {str flow_current.implementation.floorplan.block_start}}\n"
+            "{status complete time 1700000001 errors {} "
+            "steps_run {str flow_current.implementation.floorplan.block_finish}}\n",
+            encoding="utf-8",
+        )
+        (self.run_directory / "wolf.step-status").write_text(
+            "block_start|success|1700000500|"
+            "flow_current.implementation.prects.block_start\n"
+            "init_innovus|starting|1700000600|"
+            "flow_current.implementation.prects.init_innovus\n",
+            encoding="utf-8",
+        )
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_flow_current_name_reads_a_yaml_list_as_the_synthetic_container(self):
+        from wolf.backend.cadence_genus import flow_current_name
+        flow_yaml = self.run_directory / "flow.efpga_fabric.yaml"
+        self.assertEqual(flow_current_name(flow_yaml), "flow_current")
+
+    def test_run_stage_order_derives_every_real_stage_from_the_yaml_flows_key(self):
+        from wolf.backend.cadence_genus import _run_stage_order
+        names = [spec.name for spec in _run_stage_order(self.run_directory)]
+        self.assertEqual(names, ["syn_generic", "syn_map", "floorplan", "prects", "cts"])
+
+    def test_prects_own_real_path_is_prefixed_by_the_synthetic_container(self):
+        from wolf.backend.cadence_genus import _run_stage_order
+        prects = next(s for s in _run_stage_order(self.run_directory) if s.name == "prects")
+        self.assertEqual(prects.path, "flow_current.implementation.prects")
+
+    def test_genus_run_status_overlays_prects_under_its_own_real_path(self):
+        from wolf.backend.cadence_genus import genus_run_status
+        _, states = genus_run_status(self.run_directory)
+        self.assertEqual(
+            states.get("flow_current.implementation.prects.block_start"), "complete",
+        )
+        self.assertEqual(
+            states.get("flow_current.implementation.prects.init_innovus"), "running",
+        )
+
+    def test_rollup_reports_prects_running_and_floorplan_complete(self):
+        from wolf.backend.cadence_genus import rollup_stage_states, _run_stage_order
+        from wolf.backend.cadence_genus import genus_run_status
+        _, states = genus_run_status(self.run_directory)
+        stages = tuple(spec.name for spec in _run_stage_order(self.run_directory))
+        rolled = rollup_stage_states(states, stages=stages, run_directory=self.run_directory)
+        self.assertEqual(rolled["floorplan"], "complete")
+        self.assertEqual(rolled["prects"], "running")
+        # A stage after the currently running one, with no evidence at
+        # all and nothing later either, must stay absent (-> "pending"
+        # via wolf status's own fallback), never a stray "unknown".
+        self.assertNotIn("cts", rolled)
+
+    def test_stage_step_detail_lists_prects_own_real_members_in_order(self):
+        from wolf.backend.cadence_genus import stage_step_detail
+        detail = stage_step_detail(self.run_directory, "prects")
+        labels = [label for label, _, _ in detail]
+        self.assertEqual(labels, [
+            "block_start", "init_innovus", "init_design_requirements", "add_clock_spec",
+            "cts_manage_skew_groups", "add_clock_route_types", "commit_route_types",
+            "convert_lib_clock_tree_latencies", "run_place_opt", "block_finish",
+            "report_place_subflow",
+        ])
+        states = {label: state for label, state, _ in detail}
+        self.assertEqual(states["block_start"], "complete")
+        self.assertEqual(states["init_innovus"], "running")
+        self.assertEqual(states["report_place_subflow"], "pending")
+
+
+class StatusPendingNotUnknownTests(unittest.TestCase):
+    """Real bug, surfaced by the Flowkit fixture above but not specific
+    to it: wolf.status's own `inferred.get(name, "unknown" if inferred
+    else "pending")` fallback meant that the moment a backend's
+    infer_stage_results resolved ANY stage at all, every OTHER stage it
+    didn't mention read as "unknown" instead of "pending" -- even one
+    with zero evidence and nothing after it either, which is simply not
+    started yet. Exercised directly against load_status's own
+    _stage_result logic via a real run directory and a tiny fake
+    backend, not just rollup_stage_states (which already leaves such a
+    stage absent on purpose -- the bug was one level up, in how
+    status.py read that absence)."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="wolf-status-pending-")
+        self.root = Path(self.temporary.name)
+        self.run_directory = self.root / "work" / "demo.1"
+        self.run_directory.mkdir(parents=True)
+        (self.run_directory / "wolf.resolved.yaml").write_text(
+            yaml.safe_dump({"backend": {"name": "cadence-flowtool"}, "environment": "demo"}),
+            encoding="utf-8",
+        )
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_a_stage_absent_from_inferred_reads_pending_not_unknown(self):
+        from wolf import status as status_module
+
+        class _FakeBackend:
+            def stages(self, run_directory=None):
+                return ("syn_generic", "syn_map", "syn_opt")
+
+            def infer_stage_results(self, run_directory):
+                return {"syn_generic": "complete"}
+
+            def extract_metrics(self, run_directory):
+                return {}
+
+        original = status_module.get_backend
+        status_module.get_backend = lambda name: _FakeBackend()
+        try:
+            result = status_module.load_status(self.run_directory)
+        finally:
+            status_module.get_backend = original
+        by_name = {stage.name: stage.status for stage in result.stages}
+        self.assertEqual(by_name["syn_generic"], "complete")
+        self.assertEqual(by_name["syn_map"], "pending")
+        self.assertEqual(by_name["syn_opt"], "pending")
+
+
 if __name__ == "__main__":
     unittest.main()

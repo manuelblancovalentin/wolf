@@ -125,8 +125,8 @@ def _context_stage_order(context: ResolvedContext) -> tuple["StageSpec", ...]:
     completion)."""
     flow_root = _flow_root(context)
     _, flow_template = _flowtool_templates(context, flow_root)
-    top_flow = flow_current_name(flow_template)
-    return derive_stage_order(flow_root, top_flow) or _bundled_stage_order()
+    top_flow, membership, flags = _flow_structure_from(flow_root, flow_template)
+    return derive_stage_order(flow_root, top_flow, membership, flags) or _bundled_stage_order()
 
 
 def _bundled_stage_order() -> tuple["StageSpec", ...]:
@@ -158,25 +158,32 @@ def _run_stage_order(run_directory: Path) -> tuple["StageSpec", ...]:
     Degrades to `_bundled_stage_order()` for a run with no manifest,
     an unreadable one, or one too old to carry these keys -- never
     raises."""
-    located = _run_flow_root_and_top(run_directory)
-    if located is None:
+    structure = _run_flow_structure(run_directory)
+    if structure is None:
         return _bundled_stage_order()
-    flow_root, top_flow = located
-    return derive_stage_order(flow_root, top_flow) or _bundled_stage_order()
+    flow_root, top_flow, membership, flags = structure
+    return derive_stage_order(flow_root, top_flow, membership, flags) or _bundled_stage_order()
 
 
-def _run_flow_root_and_top(run_directory: Path) -> Optional[tuple[Path, str]]:
+def _run_flow_structure(
+    run_directory: Path,
+) -> Optional[tuple[Path, str, dict[str, tuple[str, ...]], dict[str, str]]]:
     """`_run_stage_order`'s own lookup, factored out so
-    `stage_step_detail` can reuse the exact same frozen flow_root for
-    an extra (non-STAGE_ORDER) stage's own membership tree, instead of
-    the bundled one. Returns None wherever `_run_stage_order` would
-    have degraded to the bundled fallback.
+    `stage_step_detail` and `_run_stage_canonical_path_prefixes` can
+    reuse the exact same frozen flow identity and membership/flag maps
+    for an extra (non-STAGE_ORDER) stage, instead of the bundled ones.
+    Returns None wherever `_run_stage_order` would have degraded to the
+    bundled fallback.
 
     `scripts_directory`/`flow_yaml` are themselves frozen top-level
     wolf.resolved.yaml keys (prepare_genus_inputs' own manifest,
     carried through freeze_run_manifest unchanged) -- the run's own
     real flow identity, not the live project package, which may have
-    moved on since this run started."""
+    moved on since this run started. Whether the membership/flags come
+    from that frozen flow_yaml's own YAML-native `flows:` key or its
+    frozen Tcl scripts is `_flow_structure_from`'s own decision, made
+    the same way here as for a not-yet-run context
+    (`_context_stage_order`)."""
     manifest_path = run_directory / "wolf.resolved.yaml"
     try:
         manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
@@ -189,10 +196,12 @@ def _run_flow_root_and_top(run_directory: Path) -> Optional[tuple[Path, str]]:
     if not scripts_directory or not flow_yaml:
         return None
     try:
-        top_flow = flow_current_name(Path(flow_yaml))
+        top_flow, membership, flags = _flow_structure_from(
+            Path(scripts_directory), Path(flow_yaml),
+        )
     except OSError:
         return None
-    return Path(scripts_directory), top_flow
+    return Path(scripts_directory), top_flow, membership, flags
 
 
 def _resolve_stage_token(derived: tuple["StageSpec", ...], token: str) -> Optional[int]:
@@ -2282,6 +2291,17 @@ def flow_current_name(flow_template: Path) -> str:
     run's own rendered flow.<design>.yaml) is safe even before a run
     exists yet, which `wolf run --plan` and shell completion both need.
 
+    `flow_current:` is sometimes a YAML list rather than a single name
+    -- CERN's hep-digital-flow-tsmc-28nm recipe runs several top flows
+    in sequence (`[synthesis, implementation, export, signoff_checks]`)
+    instead of naming one single container flow. That case returns the
+    literal string "flow_current" -- the same synthetic container name
+    a single-flow override already reuses for its own real top flow
+    (see this docstring's own first paragraph), so every existing
+    caller treats it identically whichever form it came from; the
+    caller sources that name's own membership accordingly (see
+    `_flow_structure_from`).
+
     A template with no readable `flow_current:` at all (a minimal
     fixture exercising something else entirely, or a genuinely
     nonstandard override) falls back to WOLF's own bundled top flow
@@ -2292,12 +2312,119 @@ def flow_current_name(flow_template: Path) -> str:
         document = yaml.safe_load(text)
     except yaml.YAMLError:
         document = None
-    if isinstance(document, dict) and isinstance(document.get("flow_current"), str):
-        return document["flow_current"]
+    if isinstance(document, dict):
+        flow_current = document.get("flow_current")
+        if isinstance(flow_current, str):
+            return flow_current
+        if isinstance(flow_current, list) and any(
+            isinstance(item, str) for item in flow_current
+        ):
+            return "flow_current"
+    # The regex fallback below is for a document yaml.safe_load couldn't
+    # parse at all; a bare "-" (the first token after "flow_current:\n"
+    # when the value is a YAML list) is never a real flow name, so it's
+    # excluded rather than returned as one.
     match = re.search(r"^flow_current:\s*(\S+)", text, re.MULTILINE)
-    if match:
+    if match and match.group(1) != "-":
         return match.group(1)
     return "block"
+
+
+def _collect_flow_yaml_members(
+    name: str, body: Any,
+    membership: dict[str, tuple[str, ...]], flags: dict[str, str],
+) -> None:
+    """Recursively fill `membership`/`flags` for one YAML-native flow
+    name and everything nested under its own `steps:` list -- see
+    `_flow_yaml_membership_and_flags`. A step whose own value isn't a
+    mapping with a `steps:` list of its own (the common case: a bare
+    leaf like `- block_start:`, or a leaf with only an `enabled:`
+    condition like `- report_voters:\\n    enabled: "tmr_design"`) is
+    never added to `membership` -- exactly flow_membership's own leaf
+    convention, so every existing caller (flow_descendant_steps,
+    derive_stage_order, stage_step_detail, ...) tells a leaf from a
+    nested flow the same way regardless of which source it came from."""
+    if name in membership:
+        return
+    args = body.get("args") if isinstance(body, dict) else None
+    flags[name] = args if isinstance(args, str) else ""
+    steps = body.get("steps") if isinstance(body, dict) else None
+    members: list[str] = []
+    if isinstance(steps, list):
+        for item in steps:
+            if not isinstance(item, dict):
+                continue
+            for member_name, member_body in item.items():
+                if not isinstance(member_name, str):
+                    continue
+                members.append(member_name)
+                if isinstance(member_body, dict) and isinstance(member_body.get("steps"), list):
+                    _collect_flow_yaml_members(member_name, member_body, membership, flags)
+    membership[name] = tuple(members)
+
+
+def _flow_yaml_membership_and_flags(
+    document: Mapping[str, Any],
+) -> tuple[dict[str, tuple[str, ...]], dict[str, str]]:
+    """The YAML-native equivalent of `flow_membership()`/`_flow_flags()`
+    for a project flow package that declares its own flow structure
+    directly in a rendered flow.<design>.yaml's `flows:` key (steps
+    nested as single-key mappings), rather than in Tcl `create_flow`
+    calls -- confirmed real for CERN's hep-digital-flow-tsmc-28nm
+    recipe. `derive_stage_order`'s own `-skip_metric`-in-args
+    convention for telling a pure container from a real stage carries
+    over unchanged: a flow's `args:` text (e.g. "-tool innovus
+    -skip_metric -tool_options -disable_user_startup") is read the
+    same way flow flag text from Tcl already is.
+
+    `flow_current:` being a YAML list rather than one flow name (see
+    flow_current_name) is folded in here under the synthetic container
+    name "flow_current", forced to act as a container (`-skip_metric`)
+    regardless of whether the document ever says so explicitly, so
+    every one of its own listed top flows is walked into rather than
+    emitted as one single giant stage.
+
+    A step's own `enabled:`/`features:` condition is never evaluated --
+    the same documented limitation flow_membership's own Tcl scan
+    already has for an `if {[get_feature ...]}`-wrapped create_flow:
+    every member is recorded whether or not its own condition would
+    actually be true for this run."""
+    flows = document.get("flows")
+    membership: dict[str, tuple[str, ...]] = {}
+    flags: dict[str, str] = {}
+    if isinstance(flows, dict):
+        for name, body in flows.items():
+            if isinstance(name, str):
+                _collect_flow_yaml_members(name, body, membership, flags)
+    flow_current = document.get("flow_current")
+    if isinstance(flow_current, list):
+        names = tuple(item for item in flow_current if isinstance(item, str))
+        if names:
+            membership["flow_current"] = names
+            flags["flow_current"] = "-skip_metric"
+    return membership, flags
+
+
+def _flow_structure_from(
+    flow_root: Path, flow_yaml: Path,
+) -> tuple[str, dict[str, tuple[str, ...]], dict[str, str]]:
+    """The real top-flow name plus the membership/flag maps to derive
+    a flow's real stage order from -- read from `flow_yaml`'s own
+    YAML-native `flows:` key when it declares one (see
+    `_flow_yaml_membership_and_flags`), else from `flow_root`'s own Tcl
+    `create_flow` declarations (`flow_membership`/`_flow_flags`). The
+    one place both `_context_stage_order` (planning, before a run
+    exists) and `_run_flow_structure` (an existing run's own frozen
+    snapshot) decide which source is authoritative, so a YAML-native
+    project flow is recognized the same way in both."""
+    top_flow = flow_current_name(flow_yaml)
+    try:
+        document = yaml.safe_load(flow_yaml.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        document = None
+    if isinstance(document, dict) and isinstance(document.get("flows"), dict):
+        return top_flow, *_flow_yaml_membership_and_flags(document)
+    return top_flow, flow_membership(flow_root), _flow_flags(flow_root)
 
 
 def derive_stage_order(
@@ -2422,13 +2549,12 @@ def _run_stage_canonical_path_prefixes(
     disambiguation doesn't need to solve for this."""
     if run_directory is None:
         return {}, {}
-    located = _run_flow_root_and_top(run_directory)
-    if located is None:
+    structure = _run_flow_structure(run_directory)
+    if structure is None:
         return {}, {}
-    flow_root, top_flow = located
-    membership = flow_membership(flow_root)
+    flow_root, top_flow, membership, flags = structure
     prefixes: dict[str, str] = {}
-    for spec in derive_stage_order(flow_root, top_flow, membership):
+    for spec in derive_stage_order(flow_root, top_flow, membership, flags):
         prefixes.setdefault(spec.name, spec.path.rsplit(".", 1)[0])
     return prefixes, membership
 
@@ -2545,8 +2671,7 @@ def rollup_stage_states(
     tolerant way added to it -- the caller's signal to mark that
     stage's status as inferred rather than exact, e.g. in a digest. A
     stage matched by neither path is simply left absent -- `wolf
-    status`'s own existing fallback ("unknown"/"pending") already
-    handles that.
+    status`'s own existing fallback ("pending") already handles that.
 
     Returns a new dict with every original canonical-path-keyed entry
     preserved alongside the stage-level rollup, for a future renderer
@@ -2647,14 +2772,16 @@ def stage_step_detail(
     # tree with every state stuck at "pending", see
     # _canonical_paths_for_stage's own docstring for the same mistake
     # in status rollup).
-    located = _run_flow_root_and_top(run_directory)
+    structure = _run_flow_structure(run_directory)
     spec = None
     run_membership: dict[str, tuple[str, ...]] = {}
-    if located is not None:
-        flow_root, top_flow = located
-        run_membership = flow_membership(flow_root)
+    if structure is not None:
+        flow_root, top_flow, run_membership, run_flags = structure
         spec = next(
-            (s for s in derive_stage_order(flow_root, top_flow, run_membership) if s.name == stage),
+            (
+                s for s in derive_stage_order(flow_root, top_flow, run_membership, run_flags)
+                if s.name == stage
+            ),
             None,
         )
     if spec is not None:
