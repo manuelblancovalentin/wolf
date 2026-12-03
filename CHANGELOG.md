@@ -3,6 +3,26 @@
 All notable user-visible changes to the installed `wolf` CLI and its bundled
 shell/flow files are listed here, newest first.
 
+## 0.1.7
+
+- A project flow that declares its own flow structure directly in its
+  rendered flow.<design>.yaml (a `flows:` key with nested `steps:`
+  lists, and a `flow_current:` that lists several top flows run in
+  sequence rather than naming one single top flow -- CERN's
+  hep-digital-flow-tsmc-28nm recipe, confirmed real on a live run) is
+  now recognized the same way WOLF's own bundled Tcl `create_flow`
+  convention always was: `wolf status`/`wolf monitor` show that
+  project's real stage names (e.g. `prects`, not the bundled
+  `floorplan`/`cts`/...) and real step trees under them, for both an
+  existing run and `wolf run --plan`/shell completion before one
+  exists. A `flow_current:` YAML list used to render as the literal
+  flow name "-", leaving every stage unrecognized.
+- `wolf status`/`wolf monitor`: a stage with no evidence it ever ran,
+  while nothing later in the same run has either, now reports
+  "pending" like it always should have -- it used to read "unknown"
+  the moment *any other* stage in the same run had already resolved,
+  which was every normal in-progress run past its very first stage.
+
 ## 0.1.6
 
 - `wolf snapshot [--run PATH | --environment NAME] [--json]`: a new,
