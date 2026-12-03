@@ -1,0 +1,95 @@
+# `wolf snapshot` -- a read-only, on-demand bundle for one run
+
+Unlike `wolf.digest.json` (written automatically by wolf after every stage,
+see `docs/DIGEST.md`), `wolf snapshot` writes nothing anywhere, ever. It
+only ever prints to stdout; where that output goes from there (a terminal,
+redirected to a file, piped into another tool) is entirely the caller's
+own shell, never wolf's choice.
+
+```bash
+wolf snapshot --run <run-directory> --json > snapshot.json
+wolf snapshot --environment <name>              # latest run, human-readable
+```
+
+Schema `wolf.snapshot/v1`:
+
+```json
+{
+  "schema": "wolf.snapshot/v1",
+  "wolf_version": "0.1.5",
+  "run": {
+    "directory": "/path/to/workspace/demo/demo.asap7/demo.3",
+    "environment": "golden",
+    "design": "demo",
+    "process": "asap7",
+    "backend": "cadence-flowtool",
+    "flow_sha": "a1b2c3d4e5f6"
+  },
+  "config": {
+    "schema": "wolf.describe/v1",
+    "variables": {"GENUS_NUM_CPUS": "64", "SOME_PATH": "<library>"},
+    "activation_commands": ["wolf activate golden", "wolf run"]
+  },
+  "inputs": {
+    "sources": [{"path": "/x/demo.sv", "sha256": "...", "library": "work", "language": "verilog"}],
+    "constraints": {"files": [], "lines": []},
+    "technology": {"package": "pdk/asap7", "revision": "r1", "...": "..."},
+    "packages": [{"id": "pdk/asap7", "revision": "r1"}]
+  },
+  "stages": [
+    {"name": "postroute", "status": "succeeded", "attempts": 1, "elapsed_seconds": 900.0,
+     "inferred": false, "log": "flowtool.postroute.log",
+     "outputs": ["outputs/demo.postroute.gds"], "reports": ["reports/postroute/area.postroute.rpt"]}
+  ],
+  "metrics": [{"name": "total_area_um2", "value": 12345.6, "unit": "um2", "stage": "postroute"}],
+  "checks": {"drc": {"status": "pass", "violations": 0, "report": "demo.geom.rpt"}},
+  "limitations": {
+    "dependency_graph": "stage order is a linear sequence ... not a true dependency graph.",
+    "config": "the config section is the environment's current declared configuration ..."
+  }
+}
+```
+
+## Fields
+
+| Field | Meaning |
+|---|---|
+| `run` | Identity: run directory (absolute, the one place an absolute path is legitimate here), environment name, design/process/backend, and `flow_sha` (see `docs/DIGEST.md` -- same field, same meaning). |
+| `config` | The named environment's own **current** declared configuration (sanitized the same way `wolf env describe` sanitizes it -- see `docs/DIGEST.md`'s `wolf.describe/v1` section). `null` when no environment name is resolvable, or it no longer exists -- never an exception. |
+| `inputs` | A reshape, not a re-derivation, of this run's own frozen `wolf.resolved.yaml`: sources with checksums, constraints, technology (with its own checksums), and package revisions. |
+| `stages[]` | `wolf.digest.json`'s own per-stage entries (status/attempts/elapsed/inferred/log), plus `outputs`/`reports`: real files found in this run's `outputs/`/`reports/<stage>/` directories, attributed to the stage by filename/directory convention. Every path is relative to the run directory, never absolute. |
+| `metrics[]`, `checks` | Identical in shape to `wolf.digest.json`'s own fields -- see `docs/DIGEST.md`. `checks` is run-level, not per-stage (`genus_run_checks` has never recorded a per-stage DRC/LVS result). |
+| `limitations` | A permanent part of the schema, not a TODO comment -- states the real boundaries of this document so a consumer never has to guess whether something is an oversight. |
+
+## Never in it
+
+The same guarantees `wolf.digest.json`/`wolf env describe` already make: no
+absolute paths other than `run.directory` itself, no library/cell/instance/net
+names, no raw secrets, no host or user names.
+
+## Not a dependency graph
+
+`stages[]` is a **linear sequence** -- this run's own real stage order,
+each annotated with whichever output/report files its own name matches by
+convention. Nothing in wolf records which specific output file fed which
+specific later stage as an input; Flowtool's own checkpointing handles
+stage-to-stage continuity invisibly to wolf. Building a true dependency DAG
+would need either instrumenting every flow step to log its own real file
+reads/writes (a flow-file change, and no longer purely read-only/on-demand),
+or inferring edges from filenames alone -- a guess dressed up as a fact.
+This command ships the honest, scoped answer instead: a real file listing,
+clearly labeled as a sequence, not a graph.
+
+## For a human at the terminal
+
+This is an on-demand command, not a file wolf ever writes on its own. Run it
+when you want the bundle, and decide where it goes yourself:
+
+```bash
+wolf snapshot --run <run-directory> --json > snapshot.json
+```
+
+A reader (human or tool) should treat a relative `outputs`/`reports`/`log`
+pointer as naming a file inside the same run directory -- wolf never opens
+it on the reader's behalf, and never writes an absolute path into the
+document.

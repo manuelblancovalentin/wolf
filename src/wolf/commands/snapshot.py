@@ -1,0 +1,50 @@
+"""Assemble a read-only, on-demand bundle for one WOLF run -- never
+written automatically; this command only ever prints to stdout, and
+where that output goes from there (a terminal, `> file.json`, a pipe)
+is entirely the caller's own shell, never wolf's choice."""
+
+from __future__ import annotations
+
+import argparse
+import json
+
+from wolf import ui
+from wolf.commands.common import resolve_environment_name
+from wolf.snapshot import build_snapshot, render_human
+from wolf.status import select_run
+
+
+def _resolve_run(args: argparse.Namespace):
+    environment = resolve_environment_name(args.environment, required=False)
+    run = select_run(environment, args.run)
+    if run is None:
+        if args.run:
+            raise ValueError(f"WOLF run {args.run!r} does not exist")
+        if environment:
+            ui.info(f"No run is available for WOLF environment {environment!r}.")
+            return None
+        raise ValueError("no active WOLF environment; use --run PATH")
+    return run, environment
+
+
+def command_snapshot(args: argparse.Namespace) -> int:
+    resolved = _resolve_run(args)
+    if resolved is None:
+        return 0
+    run, environment = resolved
+    snapshot = build_snapshot(run, environment_name=environment)
+    if args.json:
+        print(json.dumps(snapshot, sort_keys=True, indent=2))
+    else:
+        render_human(snapshot)
+    return 0
+
+
+def register(subparsers: argparse._SubParsersAction) -> None:
+    parser = subparsers.add_parser(
+        "snapshot", help="assemble a read-only bundle of one WOLF run's identity/config/inputs/stages",
+    )
+    parser.add_argument("--run", help="run directory or active-environment run ID")
+    parser.add_argument("--environment", help="environment used for latest-run lookup and the config section")
+    parser.add_argument("--json", action="store_true", help="emit wolf.snapshot/v1 JSON")
+    parser.set_defaults(handler=command_snapshot, ui_kind="run", ui_section="WOLF run snapshot")

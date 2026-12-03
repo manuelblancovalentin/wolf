@@ -173,6 +173,11 @@
 
 `wolf monitor`
 
+- Assemble a read-only snapshot of one run (identity, config, inputs, per-stage
+  status and real output files) -- stdout only, redirect it yourself:
+
+`wolf snapshot --run {{/path/to/run}} --json > {{snapshot.json}}`
+
 - Report basic installation and runtime facts:
 
 `wolf doctor`

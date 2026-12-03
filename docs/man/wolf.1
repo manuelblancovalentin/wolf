@@ -414,6 +414,34 @@ through the external
 command, which strips Rich's own color/formatting. Mutually exclusive with
 --json.
 .TP
+.B wolf snapshot
+Assemble a read-only, on-demand bundle of one run's identity (design/
+process/backend/
+.BR flow_sha ),
+the named environment's current sanitized configuration, resolved inputs
+(sources with checksums, constraints, technology, package revisions), and
+per-stage status/metrics/checks, each stage additionally listing which
+real output/report files it produced, found in that run's own
+.B outputs/
+/
+.B reports/
+directories and attributed by filename convention. Never written
+automatically and never written anywhere by wolf itself -- prints to
+stdout only; schema
+.BR wolf.snapshot/v1 ,
+see
+.BR docs/SNAPSHOT.md .
+Stage order is a linear sequence, not a file-level dependency graph; see
+the document's own
+.B limitations
+key.
+.TP
+.BI "wolf snapshot --run " "path"
+Snapshot an explicit run directory or active-environment run ID.
+.TP
+.B wolf snapshot --json
+Emit the bundle as JSON instead of a human-readable summary.
+.TP
 .B wolf monitor
 A full-screen Textual TUI for the active environment's latest run -- a
 richer sibling of

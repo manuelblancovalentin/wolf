@@ -8,7 +8,7 @@ import sys
 from typing import Optional
 
 from wolf import __version__
-from wolf.commands import backend, catalog, completion, config, doctor, env, flow, info, init, monitor, package, pdk, process, registry, run, session, status, upgrade
+from wolf.commands import backend, catalog, completion, config, doctor, env, flow, info, init, monitor, package, pdk, process, registry, run, session, snapshot, status, upgrade
 from wolf.backend import UnknownBackendError
 from wolf.legacy import LegacyCommandError
 from wolf import ui
@@ -29,6 +29,7 @@ def build_parser() -> argparse.ArgumentParser:
     config.register(subparsers)
     init.register(subparsers)
     status.register(subparsers)
+    snapshot.register(subparsers)
     monitor.register(subparsers)
     registry.register(subparsers)
     package.register_package(subparsers)

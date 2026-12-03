@@ -3,6 +3,20 @@
 All notable user-visible changes to the installed `wolf` CLI and its bundled
 shell/flow files are listed here, newest first.
 
+## 0.1.6
+
+- `wolf snapshot [--run PATH | --environment NAME] [--json]`: a new,
+  purely read-only, on-demand command assembling one run's full identity
+  (design/process/backend/`flow_sha`), the environment's current sanitized
+  configuration, resolved inputs with checksums, and per-stage status/
+  metrics/checks each listing the real output/report files that stage
+  produced. Schema `wolf.snapshot/v1`, see `docs/SNAPSHOT.md`. Unlike
+  `wolf.digest.json`, this is never written anywhere by wolf itself --
+  it only ever prints to stdout, and where that output goes (a file, a
+  pipe) is entirely the caller's own choice. Stage order is a linear
+  sequence, not a file-level dependency graph -- a documented boundary,
+  not an oversight (see the document's own `limitations` key).
+
 ## 0.1.5
 
 - `wolf status`/`wolf monitor` no longer show the bundled flow's own step
