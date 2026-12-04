@@ -11,6 +11,8 @@ wolf snapshot --run <run-directory> --json > snapshot.json
 wolf snapshot --environment <name>              # latest run, human-readable
 wolf snapshot --run <run-directory> --json --skip-pending > snapshot.json
 wolf snapshot --run <run-directory> --qor > snapshot.qor.json   # see docs/QOR.md
+wolf snapshot --run <run-directory> --qor --with-design-names > snapshot.qor.json
+wolf snapshot --run <run-directory> --setup > snapshot.setup.json   # see docs/SETUP.md
 ```
 
 Schema `wolf.snapshot/v1`:
@@ -18,7 +20,7 @@ Schema `wolf.snapshot/v1`:
 ```json
 {
   "schema": "wolf.snapshot/v1",
-  "wolf_version": "0.1.9",
+  "wolf_version": "0.1.10",
   "generated_at": "2026-12-03T18:00:00Z",
   "run": {
     "directory": "/path/to/workspace/demo/demo.asap7/demo.3",
@@ -31,7 +33,8 @@ Schema `wolf.snapshot/v1`:
     "failed_stage": null,
     "stalled_stage": null,
     "totals_as_of": "2026-12-03T18:00:00Z",
-    "qor": "demo.3.qor.json"
+    "qor": "demo.3.qor.json",
+    "setup": "demo.3.setup.json"
   },
   "config": {
     "schema": "wolf.describe/v1",
@@ -53,10 +56,10 @@ Schema `wolf.snapshot/v1`:
      "steps": [
        {"name": "block_start", "path": "block.implementation.postroute.block_start",
         "status": "succeeded", "started": "2026-12-03T17:40:00Z", "ended": "2026-12-03T17:40:05Z",
-        "log": "flowtool.postroute.log", "invocation": 1},
+        "log": "logs/postroute.log", "invocation": 1},
        {"name": "block_finish", "path": "block.implementation.postroute.block_finish",
         "status": "pending", "started": null, "ended": null,
-        "log": "flowtool.postroute.log", "invocation": 1}
+        "log": "logs/postroute.log", "invocation": 1}
      ]},
     {"name": "export", "status": "pending", "attempts": 0, "elapsed_seconds": null,
      "inferred": false, "started": null, "ended": null,
@@ -70,7 +73,8 @@ Schema `wolf.snapshot/v1`:
     "inferred": "stages[].inferred is true when that stage's status came from the tolerant ... fallback ...",
     "totals_as_of": "run.totals_as_of is this snapshot's own generation time, not a timestamp frozen by the run itself ...",
     "qor": "run.qor is a suggested companion file name, not a path wolf itself wrote anywhere ...",
-    "step_log_and_invocation": "stages[].steps[].log and .invocation are stage-level, not step-level ..."
+    "setup": "run.setup is a suggested companion file name ..., not a path wolf itself wrote anywhere ...",
+    "step_log_and_invocation": "stages[].steps[].invocation is stage-level, not step-level ..."
   }
 }
 ```
@@ -80,11 +84,11 @@ Schema `wolf.snapshot/v1`:
 | Field | Meaning |
 |---|---|
 | `generated_at` | ISO-8601 UTC, this snapshot's own generation time -- not frozen by the run, recomputed fresh every call. |
-| `run` | Identity: run directory (absolute, the one place an absolute path is legitimate here), environment name, design/process/backend, `flow_sha` (see `docs/DIGEST.md` -- same field, same meaning), `status`/`failed_stage`/`stalled_stage` (identical vocabulary and meaning to `wolf status`'s own JSON form, see `docs/man/wolf.1`), `totals_as_of` (see `limitations.totals_as_of`; `null` when this run has no run-level totals metric at all yet), and `qor` (see `limitations.qor` and `docs/QOR.md`; `null` when this run has no `flow.metrics` yet). |
+| `run` | Identity: run directory (absolute, the one place an absolute path is legitimate here), environment name, design/process/backend, `flow_sha` (see `docs/DIGEST.md` -- same field, same meaning), `status`/`failed_stage`/`stalled_stage` (identical vocabulary and meaning to `wolf status`'s own JSON form, see `docs/man/wolf.1`), `totals_as_of` (see `limitations.totals_as_of`; `null` when this run has no run-level totals metric at all yet), `qor` (see `limitations.qor` and `docs/QOR.md`; `null` when this run has no `flow.metrics` yet), and `setup` (see `limitations.setup` and `docs/SETUP.md`; `null` when this run has no frozen setup YAML). |
 | `config` | The named environment's own **current** declared configuration (sanitized the same way `wolf env describe` sanitizes it -- see `docs/DIGEST.md`'s `wolf.describe/v1` section). `null` when no environment name is resolvable, or it no longer exists -- never an exception. |
 | `inputs` | A reshape, not a re-derivation, of this run's own frozen `wolf.resolved.yaml`: sources with checksums, constraints, technology (with its own checksums), and package revisions. |
 | `stages[]` | By default, **every** stage this run's own flow plans, in flow order -- one not yet reached shows `status: "pending"` (or `"skipped"` once a later stage has evidence and this one never did), `attempts: 0`, `elapsed_seconds`/`started`/`ended`: `null`, and empty `outputs`/`reports`/`metrics`/`steps`. Pass `--skip-pending` to list only stages/steps with real evidence instead. Each entry is `wolf.digest.json`'s own per-stage fields (status/attempts/elapsed/inferred/log) plus `started`/`ended` (ISO-8601, the real earliest-start/latest-end across the stage's own leaf steps; `ended` stays `null` while any started leaf hasn't finished), `outputs`/`reports` (real files found in `outputs/`/`reports/<stage>/`, attributed by filename/directory convention), `metrics[]` (a small, fixed headline subset -- see `docs/QOR.md`; `[]` for a non-cadence-flowtool backend, or a stage `flow.metrics` has no record for yet), and `steps[]`. |
-| `stages[].steps[]` | One level of real detail under the stage -- its own direct members, in execution order: `name`, `path` (the real dotted canonical path, cadence-flowtool only), `status` (same succeeded/running/pending/failed/stalled/skipped vocabulary as `stages[].status`), `started`/`ended`, `log`/`invocation` (see `limitations.step_log_and_invocation` -- both are the owning stage's own value, shared by every step in it). `[]` for a backend with no step-detail hook yet. |
+| `stages[].steps[]` | One level of real detail under the stage -- its own direct members, in execution order: `name`, `path` (the real dotted canonical path, cadence-flowtool only), `status` (same succeeded/running/pending/failed/stalled/skipped vocabulary as `stages[].status`), `started`/`ended`, `invocation` (the owning stage's attempt count -- Flowtool retries a whole stage, so every step in it shares it), and `log`: the tool log of the stage's latest attempt (`logs/<stage>.log` for the first, `logs/<stage>.log1`, `.log2`, ... for each retry, falling back to `flowtool.<stage>.log<N>`), or the step's own sub-flow log when Flowtool wrote one (`logs/<stage>.<step>.*.log`). See `limitations.step_log_and_invocation`. `[]` for a backend with no step-detail hook yet. |
 | `metrics[]`, `checks` | Identical in shape to `wolf.digest.json`'s own fields -- see `docs/DIGEST.md`. `checks` is run-level, not per-stage (`genus_run_checks` has never recorded a per-stage DRC/LVS result). |
 | `limitations` | A permanent part of the schema, not a TODO comment -- states the real boundaries of this document so a consumer never has to guess whether something is an oversight. |
 

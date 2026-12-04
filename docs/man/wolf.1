@@ -426,6 +426,21 @@ through the external
 command, which strips Rich's own color/formatting. Mutually exclusive with
 --json.
 .TP
+.B backend.cadence-flowtool.layout_summary
+Not a command: an environment setting
+.RB ( true ,
+or a list of stage names) that makes
+.B wolf run
+start a separate batch Innovus process after each successful stage with a
+saved database, writing
+.B wolf.layout.<stage>.json
+(density grid, top-level block outlines) for
+.BR "wolf snapshot --qor" .
+Opt-in and untested: the script has not yet been run in a live Innovus
+session. It never fails a run, uses one Innovus license per stage while
+running, and changes nothing when unset. See
+.BR docs/QOR.md .
+.TP
 .B wolf snapshot
 Assemble a read-only, on-demand bundle of one run's identity (design/
 process/backend/
@@ -472,8 +487,36 @@ QoR companion instead \(em every real, safe metric this run's own
 .B flow.metrics
 carries, per stage (not just the small headline subset
 .B wolf.snapshot/v1
-itself carries). See
+itself carries), plus each stage's histograms, layout plot geometry,
+worst timing paths (without start/end points), any opt-in layout summary,
+and an
+.B unparsed
+list of detail entries it could not read. See
 .BR docs/QOR.md .
+.TP
+.B wolf snapshot --qor --with-design-names
+Also include design hierarchy names in the QoR companion: per-stage
+.B blocks_area
+(top three hierarchy levels, at most 300 rows), timing path start/end
+points, and layout-summary block names. Off by default; an error without
+.BR --qor .
+.TP
+.B wolf snapshot --setup
+Emit the
+.B wolf.setup/v1
+document instead \(em every value the run's own frozen
+.B setup.<design>.yaml
+passed to Flowtool, plus its command line, each with its group, origin
+(flow, technology, environment, run, setup, or command-line), the layers it
+overrode, and the run file it came from. Read only from the run directory;
+values keep their paths. Names containing
+.B /
+are left out and counted in
+.BR withheld .
+Cannot be combined with
+.BR --qor .
+See
+.BR docs/SETUP.md .
 .TP
 .B wolf monitor
 A full-screen Textual TUI for the active environment's latest run -- a

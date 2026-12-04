@@ -235,6 +235,12 @@ present regardless of whether the template text itself references them:
    "Design-level setup.yaml" below -- the one layer actually meant to
    be hand-edited.
 
+Next to it, `wolf.setup-origins.yaml` (schema `wolf.setup-origins/v1`)
+records which layer -- flow template, technology, environment, run, or
+design setup -- set each top-level key and which layers it replaced, so
+`wolf snapshot --setup` can report every value's origin later from the
+run's own files (see `docs/SETUP.md`).
+
 `get_flow_config` is the *only* access pattern now -- every bundled flow
 step body reads every resolved value this way, including which of
 `mmmc.tcl`/`technology.tcl` (still their own separate generated Tcl
@@ -1388,6 +1394,22 @@ stages, so a `wolf run --interactive -from syn_generic -to syn_opt` that
 issued one wide-range call would silently fall out of interactive mode
 partway through. The sequence stops at the first stage whose Flowtool
 invocation exits nonzero, matching the legacy runner.
+
+### Opt-in layout summary (untested)
+
+```yaml
+backend:
+  cadence-flowtool:
+    layout_summary: true        # or a list of stage names
+```
+
+With this set, after each stage succeeds and leaves `dbs/<stage>.enc`, WOLF
+starts a separate batch Innovus process that reads that database and writes
+`wolf.layout.<stage>.json` (density grid and top-level block outlines) for
+`wolf snapshot --qor`. It is outside the flow, never fails the run, and
+costs one Innovus license per stage while it runs; without the setting
+nothing changes. The script has not yet been run in a live Innovus session
+-- try it on a short test run first. See `docs/QOR.md`, "Layout summary".
 
 Before invoking Flowtool, `wolf run` prints a categorized pre-run summary
 (design options, technology specification, workspace, inputs, flow

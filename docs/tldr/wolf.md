@@ -191,6 +191,14 @@
 
 `wolf snapshot --run {{/path/to/run}} --qor > {{snapshot.qor.json}}`
 
+- Same, including design hierarchy names (block areas, path start/end points):
+
+`wolf snapshot --run {{/path/to/run}} --qor --with-design-names > {{snapshot.qor.json}}`
+
+- List every setup value a run passed to Flowtool, with where each came from:
+
+`wolf snapshot --run {{/path/to/run}} --setup > {{snapshot.setup.json}}`
+
 - Report basic installation and runtime facts:
 
 `wolf doctor`

@@ -3,6 +3,38 @@
 All notable user-visible changes to the installed `wolf` CLI and its bundled
 shell/flow files are listed here, newest first.
 
+## 0.1.10
+
+- `wolf snapshot --qor` now reads the structured detail in `flow.metrics`'s
+  top-level `metadata` object: per stage `histograms[]`, `geometry` (die,
+  boundary, ports, DRC markers, hotspots; capped at 20,000 shapes with a
+  `truncated` count), the worst 20 `paths[]` per check type, and an
+  `unparsed[]` list of entries it could not read. 0.1.9's `docs/QOR.md`
+  said this data was null in `flow.metrics`; it is not -- metrics only
+  reference it by id. Tcl-formatted entries are read with a real Tcl list
+  parser.
+- `wolf snapshot --qor --with-design-names` (off by default) adds design
+  hierarchy names: per-stage `blocks_area` (top three hierarchy levels, at
+  most 300 rows), timing path start/end points, and hierarchy-instance
+  tagged metrics. Without the flag the document carries no such names, and
+  says `"design_names": false`.
+- `wolf snapshot --setup` prints a new `wolf.setup/v1` document: every
+  value a run's frozen `setup.<design>.yaml` passed to Flowtool, plus its
+  command line, with group, origin, overridden layers and source file (see
+  `docs/SETUP.md`). Runs prepared from now on record origins in
+  `wolf.setup-origins.yaml`; older runs report origins only for keys WOLF
+  injects. `wolf snapshot`'s `run` section gains `setup`, the suggested
+  file name for it.
+- `wolf snapshot`: `stages[].steps[].log` now points at the stage's
+  latest attempt's real log (`logs/<stage>.log`, `.log1`, ... per retry),
+  or a step's own sub-flow log, instead of `flowtool.<stage>.log`.
+- New opt-in, untested layout-summary step
+  (`backend.cadence-flowtool.layout_summary: true | [stages]`): a
+  separate batch Innovus process after each successful stage writes
+  `wolf.layout.<stage>.json` (density grid, top-level block outlines),
+  which `wolf snapshot --qor` reads. It has not yet run in a live Innovus
+  session; a run that does not enable it is unchanged.
+
 ## 0.1.9
 
 - `wolf snapshot --qor`: a new, separate, read-only, on-demand
