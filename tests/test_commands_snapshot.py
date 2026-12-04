@@ -76,6 +76,17 @@ class WolfSnapshotCliTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("does not exist", result.stderr)
 
+    def test_skip_pending_drops_stages_with_no_evidence(self):
+        result = self.wolf("snapshot", "--run", str(self.run_directory), "--json")
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        names = {stage["name"] for stage in json.loads(result.stdout)["stages"]}
+        self.assertIn("syn_generic", names)  # never reached, still listed by default
+
+        result = self.wolf("snapshot", "--run", str(self.run_directory), "--json", "--skip-pending")
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        names = {stage["name"] for stage in json.loads(result.stdout)["stages"]}
+        self.assertNotIn("syn_generic", names)
+
     def test_the_command_never_writes_anything(self):
         before = self._all_files()
         result = self.wolf("snapshot", "--run", str(self.run_directory), "--json")

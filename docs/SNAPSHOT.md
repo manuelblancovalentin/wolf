@@ -9,6 +9,7 @@ own shell, never wolf's choice.
 ```bash
 wolf snapshot --run <run-directory> --json > snapshot.json
 wolf snapshot --environment <name>              # latest run, human-readable
+wolf snapshot --run <run-directory> --json --skip-pending > snapshot.json
 ```
 
 Schema `wolf.snapshot/v1`:
@@ -16,14 +17,19 @@ Schema `wolf.snapshot/v1`:
 ```json
 {
   "schema": "wolf.snapshot/v1",
-  "wolf_version": "0.1.5",
+  "wolf_version": "0.1.8",
+  "generated_at": "2026-12-03T18:00:00Z",
   "run": {
     "directory": "/path/to/workspace/demo/demo.asap7/demo.3",
     "environment": "golden",
     "design": "demo",
     "process": "asap7",
     "backend": "cadence-flowtool",
-    "flow_sha": "a1b2c3d4e5f6"
+    "flow_sha": "a1b2c3d4e5f6",
+    "status": "partial/incomplete",
+    "failed_stage": null,
+    "stalled_stage": null,
+    "totals_as_of": "2026-12-03T18:00:00Z"
   },
   "config": {
     "schema": "wolf.describe/v1",
@@ -39,13 +45,25 @@ Schema `wolf.snapshot/v1`:
   "stages": [
     {"name": "postroute", "status": "succeeded", "attempts": 1, "elapsed_seconds": 900.0,
      "inferred": false, "log": "flowtool.postroute.log",
-     "outputs": ["outputs/demo.postroute.gds"], "reports": ["reports/postroute/area.postroute.rpt"]}
+     "started": "2026-12-03T17:40:00Z", "ended": "2026-12-03T17:55:00Z",
+     "outputs": ["outputs/demo.postroute.gds"], "reports": ["reports/postroute/area.postroute.rpt"],
+     "steps": [
+       {"name": "block_start", "path": "block.implementation.postroute.block_start",
+        "status": "succeeded", "started": "2026-12-03T17:40:00Z", "ended": "2026-12-03T17:40:05Z"},
+       {"name": "block_finish", "path": "block.implementation.postroute.block_finish",
+        "status": "pending", "started": null, "ended": null}
+     ]},
+    {"name": "export", "status": "pending", "attempts": 0, "elapsed_seconds": null,
+     "inferred": false, "started": null, "ended": null,
+     "outputs": [], "reports": [], "steps": []}
   ],
   "metrics": [{"name": "total_area_um2", "value": 12345.6, "unit": "um2", "stage": "postroute"}],
   "checks": {"drc": {"status": "pass", "violations": 0, "report": "demo.geom.rpt"}},
   "limitations": {
     "dependency_graph": "stage order is a linear sequence ... not a true dependency graph.",
-    "config": "the config section is the environment's current declared configuration ..."
+    "config": "the config section is the environment's current declared configuration ...",
+    "inferred": "stages[].inferred is true when that stage's status came from the tolerant ... fallback ...",
+    "totals_as_of": "run.totals_as_of is this snapshot's own generation time, not a timestamp frozen by the run itself ..."
   }
 }
 ```
@@ -54,10 +72,12 @@ Schema `wolf.snapshot/v1`:
 
 | Field | Meaning |
 |---|---|
-| `run` | Identity: run directory (absolute, the one place an absolute path is legitimate here), environment name, design/process/backend, and `flow_sha` (see `docs/DIGEST.md` -- same field, same meaning). |
+| `generated_at` | ISO-8601 UTC, this snapshot's own generation time -- not frozen by the run, recomputed fresh every call. |
+| `run` | Identity: run directory (absolute, the one place an absolute path is legitimate here), environment name, design/process/backend, `flow_sha` (see `docs/DIGEST.md` -- same field, same meaning), `status`/`failed_stage`/`stalled_stage` (identical vocabulary and meaning to `wolf status`'s own JSON form, see `docs/man/wolf.1`), and `totals_as_of` (see `limitations.totals_as_of`; `null` when this run has no run-level totals metric at all yet). |
 | `config` | The named environment's own **current** declared configuration (sanitized the same way `wolf env describe` sanitizes it -- see `docs/DIGEST.md`'s `wolf.describe/v1` section). `null` when no environment name is resolvable, or it no longer exists -- never an exception. |
 | `inputs` | A reshape, not a re-derivation, of this run's own frozen `wolf.resolved.yaml`: sources with checksums, constraints, technology (with its own checksums), and package revisions. |
-| `stages[]` | `wolf.digest.json`'s own per-stage entries (status/attempts/elapsed/inferred/log), plus `outputs`/`reports`: real files found in this run's `outputs/`/`reports/<stage>/` directories, attributed to the stage by filename/directory convention. Every path is relative to the run directory, never absolute. |
+| `stages[]` | By default, **every** stage this run's own flow plans, in flow order -- one not yet reached shows `status: "pending"` (or `"skipped"` once a later stage has evidence and this one never did), `attempts: 0`, `elapsed_seconds`/`started`/`ended`: `null`, and empty `outputs`/`reports`/`steps`. Pass `--skip-pending` to list only stages/steps with real evidence instead. Each entry is `wolf.digest.json`'s own per-stage fields (status/attempts/elapsed/inferred/log) plus `started`/`ended` (ISO-8601, the real earliest-start/latest-end across the stage's own leaf steps; `ended` stays `null` while any started leaf hasn't finished), `outputs`/`reports` (real files found in `outputs/`/`reports/<stage>/`, attributed by filename/directory convention), and `steps[]`. |
+| `stages[].steps[]` | One level of real detail under the stage -- its own direct members, in execution order: `name`, `path` (the real dotted canonical path, cadence-flowtool only), `status` (same succeeded/running/pending/failed/stalled/skipped vocabulary as `stages[].status`), `started`/`ended`. `[]` for a backend with no step-detail hook yet. |
 | `metrics[]`, `checks` | Identical in shape to `wolf.digest.json`'s own fields -- see `docs/DIGEST.md`. `checks` is run-level, not per-stage (`genus_run_checks` has never recorded a per-stage DRC/LVS result). |
 | `limitations` | A permanent part of the schema, not a TODO comment -- states the real boundaries of this document so a consumer never has to guess whether something is an oversight. |
 

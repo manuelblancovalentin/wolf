@@ -417,17 +417,25 @@ command, which strips Rich's own color/formatting. Mutually exclusive with
 .B wolf snapshot
 Assemble a read-only, on-demand bundle of one run's identity (design/
 process/backend/
-.BR flow_sha ),
-the named environment's current sanitized configuration, resolved inputs
-(sources with checksums, constraints, technology, package revisions), and
-per-stage status/metrics/checks, each stage additionally listing which
-real output/report files it produced, found in that run's own
+.BR flow_sha ,
+.BR run.status / failed_stage / stalled_stage ,
+the same vocabulary
+.B wolf status
+itself uses), the named environment's current sanitized configuration,
+resolved inputs (sources with checksums, constraints, technology, package
+revisions), and per-stage status/metrics/checks/real start-end timestamps,
+each stage additionally listing which real output/report files it
+produced (found in that run's own
 .B outputs/
 /
 .B reports/
-directories and attributed by filename convention. Never written
-automatically and never written anywhere by wolf itself -- prints to
-stdout only; schema
+directories and attributed by filename convention) and a
+.B steps[]
+array of its own direct members, mirroring
+.B "wolf status --watch" "'s"
+expanded view. Every stage this run's own flow plans is listed by default,
+in flow order, pending ones included. Never written automatically and
+never written anywhere by wolf itself -- prints to stdout only; schema
 .BR wolf.snapshot/v1 ,
 see
 .BR docs/SNAPSHOT.md .
@@ -441,6 +449,9 @@ Snapshot an explicit run directory or active-environment run ID.
 .TP
 .B wolf snapshot --json
 Emit the bundle as JSON instead of a human-readable summary.
+.TP
+.B wolf snapshot --skip-pending
+List only stages/steps with real evidence, instead of every planned one.
 .TP
 .B wolf monitor
 A full-screen Textual TUI for the active environment's latest run -- a

@@ -1601,6 +1601,43 @@ def genus_run_step_elapsed(run_directory: Path) -> dict[str, float]:
     return elapsed
 
 
+def genus_run_step_timestamps(run_directory: Path) -> dict[str, tuple[float, Optional[float]]]:
+    """The same real `starting`/terminal record pairs as
+    genus_run_step_elapsed, exposing the raw unix timestamps instead of
+    a derived duration -- for `wolf.snapshot`'s own per-step
+    started/ended fields. Returns {key: (start, end)}; `end` is `None`
+    for a step genus_run_step_elapsed would report as still running."""
+    events_file = run_directory / "wolf.step-status"
+    if not events_file.is_file():
+        return {}
+    start_times: dict[str, float] = {}
+    latest: dict[str, tuple[str, float]] = {}
+    for line in events_file.read_text(encoding="utf-8", errors="replace").splitlines():
+        parts = line.split("|")
+        if len(parts) < 3:
+            continue
+        name, status = parts[0], parts[1].lower()
+        try:
+            event_time = float(parts[2])
+        except ValueError:
+            continue
+        key = parts[3] if len(parts) > 3 and parts[3] else name
+        if status in _FLOW_STATUS_RUNNING_STATES:
+            start_times[key] = event_time
+            latest[key] = ("running", event_time)
+        elif status in _FLOW_STATUS_SUCCESS_STATES:
+            latest[key] = ("complete", event_time)
+        elif status in _FLOW_STATUS_FAILED_STATES:
+            latest[key] = ("failed", event_time)
+    timestamps: dict[str, tuple[float, Optional[float]]] = {}
+    for key, (state, event_time) in latest.items():
+        start = start_times.get(key)
+        if start is None:
+            continue
+        timestamps[key] = (start, None if state == "running" else event_time)
+    return timestamps
+
+
 def genus_run_status_elapsed(run_directory: Path) -> dict[str, float]:
     """The same real per-step duration as genus_run_step_elapsed, from
     flow.status instead of wolf.step-status -- Flowtool's own
@@ -1654,6 +1691,106 @@ def genus_run_status_elapsed(run_directory: Path) -> dict[str, float]:
             continue
         elapsed[path] = (now - start) if state == "running" else (event_time - start)
     return elapsed
+
+
+def genus_run_status_timestamps(run_directory: Path) -> dict[str, tuple[float, Optional[float]]]:
+    """The same real `starting`/terminal record pairs as
+    genus_run_status_elapsed, exposing the raw unix timestamps instead
+    of a derived duration -- see genus_run_step_timestamps, this is its
+    flow.status-sourced counterpart."""
+    status_file = run_directory / "flow.status"
+    if not status_file.is_file():
+        return {}
+    start_times: dict[str, float] = {}
+    latest: dict[str, tuple[str, float]] = {}
+    for line in status_file.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("{") and line.endswith("}"):
+            line = line[1:-1]
+        record = _tcl_dict(line)
+        if record.get("script") == "flowtool":
+            continue
+        steps_run = record.get("steps_run")
+        path = _tcl_dict(steps_run).get("str") if steps_run else None
+        status = record.get("status", "").lower()
+        time_field = record.get("time")
+        if not path or not status or time_field is None:
+            continue
+        try:
+            event_time = float(time_field)
+        except ValueError:
+            continue
+        if status in _FLOW_STATUS_RUNNING_STATES:
+            start_times[path] = event_time
+            latest[path] = ("running", event_time)
+        elif status in _FLOW_STATUS_SUCCESS_STATES:
+            latest[path] = ("complete", event_time)
+        elif status in _FLOW_STATUS_FAILED_STATES:
+            latest[path] = ("failed", event_time)
+    timestamps: dict[str, tuple[float, Optional[float]]] = {}
+    for path, (state, event_time) in latest.items():
+        start = start_times.get(path)
+        if start is None:
+            continue
+        timestamps[path] = (start, None if state == "running" else event_time)
+    return timestamps
+
+
+def genus_run_stage_timestamps(run_directory: Path) -> dict[str, tuple[Optional[float], Optional[float]]]:
+    """Per-stage real (started, ended) unix timestamps -- the earliest
+    start and latest end across the stage's own real leaf steps (this
+    run's own frozen flow snapshot, the same membership expansion
+    stage_step_detail uses), preferring wolf.step-status over
+    flow.status for a leaf path both sources have a record for.
+
+    `ended` is `None` while any leaf that has started hasn't finished
+    yet (the stage is still running); `started` is `None` only when a
+    stage has no evidence at all and is simply left out of the
+    returned dict, matching load_status's own absence-means-no-
+    evidence-yet convention."""
+    structure = _run_flow_structure(run_directory)
+    if structure is None:
+        return {}
+    flow_root, top_flow, membership, flags = structure
+    step_times = genus_run_step_timestamps(run_directory)
+    status_times = genus_run_status_timestamps(run_directory)
+
+    def _lookup(path: str) -> Optional[tuple[float, Optional[float]]]:
+        pair = step_times.get(path) or status_times.get(path)
+        if pair is not None:
+            return pair
+        bare = path.rsplit(".", 1)[-1]
+        return step_times.get(bare) or status_times.get(bare)
+
+    result: dict[str, tuple[Optional[float], Optional[float]]] = {}
+    for spec in derive_stage_order(flow_root, top_flow, membership, flags):
+        leaf_paths: list[str] = []
+        for member in membership.get(spec.name, ()):
+            _expand_canonical_paths(spec.path, member, membership, leaf_paths)
+        starts: list[float] = []
+        ends: list[float] = []
+        any_started = False
+        any_unfinished = False
+        for path in leaf_paths:
+            pair = _lookup(path)
+            if pair is None:
+                continue
+            any_started = True
+            start, end = pair
+            starts.append(start)
+            if end is None:
+                any_unfinished = True
+            else:
+                ends.append(end)
+        if not any_started:
+            continue
+        result[spec.name] = (
+            min(starts) if starts else None,
+            max(ends) if ends and not any_unfinished else None,
+        )
+    return result
 
 
 def _memory_mb(value: Optional[str]) -> Optional[float]:
@@ -2820,6 +2957,104 @@ def stage_step_detail(
                     member_elapsed = flow_status_elapsed.get(path)
         detail.append((member, _rollup_one_state(known, len(leaf_paths)), member_elapsed))
     return tuple(detail)
+
+
+def stage_path_prefix(run_directory: Path, stage: str) -> Optional[str]:
+    """This run's own real canonical path prefix for `stage` (e.g.
+    "flow_current.implementation.prects") -- the same prefix
+    stage_step_detail/stage_step_timestamps resolve internally, for a
+    caller (`wolf.snapshot`) that needs to spell out a direct member's
+    own full dotted path itself. `None` for an unrecognized stage name
+    or a run with no frozen flow snapshot and no bundled-flow match."""
+    run_directory = Path(run_directory)
+    structure = _run_flow_structure(run_directory)
+    if structure is not None:
+        flow_root, top_flow, run_membership, run_flags = structure
+        spec = next(
+            (
+                s for s in derive_stage_order(flow_root, top_flow, run_membership, run_flags)
+                if s.name == stage
+            ),
+            None,
+        )
+        if spec is not None:
+            return spec.path
+    if stage in STAGE_ORDER:
+        return f"block.{_STAGE_TOPLEVEL_FLOW[stage]}.{stage}"
+    return None
+
+
+def stage_step_timestamps(
+    run_directory: Path, stage: str, membership: Optional[dict[str, tuple[str, ...]]] = None,
+) -> dict[str, tuple[Optional[float], Optional[float]]]:
+    """Real (started, ended) unix timestamps for `stage`'s own direct
+    members, keyed by member name -- the same one level of detail
+    stage_step_detail reports state/elapsed for, but exposing the raw
+    timestamps `wolf.snapshot`'s own `stages[].steps[]` needs instead
+    of a derived duration. A member missing from the result had no
+    `starting` record from either source; a nested sub-flow member's
+    own `ended` is `None` until every one of its own leaf descendants
+    that has started has also finished (the same rollup
+    stage_step_detail's own state column uses, applied to time
+    instead)."""
+    run_directory = Path(run_directory)
+    structure = _run_flow_structure(run_directory)
+    spec = None
+    run_membership: dict[str, tuple[str, ...]] = {}
+    if structure is not None:
+        flow_root, top_flow, run_membership, run_flags = structure
+        spec = next(
+            (
+                s for s in derive_stage_order(flow_root, top_flow, run_membership, run_flags)
+                if s.name == stage
+            ),
+            None,
+        )
+    if spec is not None:
+        prefix = spec.path
+        if membership is None:
+            membership = run_membership
+    elif stage in STAGE_ORDER:
+        prefix = f"block.{_STAGE_TOPLEVEL_FLOW[stage]}.{stage}"
+        if membership is None:
+            membership = flow_membership()
+    else:
+        return {}
+    step_times = genus_run_step_timestamps(run_directory)
+    status_times = genus_run_status_timestamps(run_directory)
+
+    def _lookup(path: str) -> Optional[tuple[float, Optional[float]]]:
+        pair = step_times.get(path) or status_times.get(path)
+        if pair is not None:
+            return pair
+        bare = path.rsplit(".", 1)[-1]
+        return step_times.get(bare) or status_times.get(bare)
+
+    result: dict[str, tuple[Optional[float], Optional[float]]] = {}
+    for member in membership.get(stage, ()):
+        leaf_paths: list[str] = []
+        _expand_canonical_paths(prefix, member, membership, leaf_paths)
+        starts: list[float] = []
+        ends: list[float] = []
+        any_started = False
+        any_unfinished = False
+        for path in leaf_paths:
+            pair = _lookup(path)
+            if pair is None:
+                continue
+            any_started = True
+            start, end = pair
+            starts.append(start)
+            if end is None:
+                any_unfinished = True
+            else:
+                ends.append(end)
+        if any_started:
+            result[member] = (
+                min(starts) if starts else None,
+                max(ends) if ends and not any_unfinished else None,
+            )
+    return result
 
 
 def _effective_genus_defines(context: ResolvedContext) -> tuple[str, ...]:

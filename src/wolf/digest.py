@@ -48,11 +48,19 @@ _STAGE_QOR_METRIC_MAP: dict[str, tuple[str, str]] = {
 }
 _STAGE_STATUS_MAP = {
     "complete": "succeeded", "failed": "failed", "running": "running",
-    "unknown": "pending", "pending": "pending",
+    "unknown": "pending", "pending": "pending", "stalled": "stalled",
+    "skipped": "skipped",
 }
 
 
-def _digest_stage_status(raw: str) -> str:
+def digest_stage_status(raw: str) -> str:
+    """Map a backend/status.py-vocabulary stage status (complete/
+    running/pending/failed/stalled/skipped/unknown) onto the digest's
+    own closed succeeded/running/pending/failed/stalled/skipped
+    vocabulary. Public so `wolf.snapshot`'s own `stages[].steps[]`
+    (sourced from a backend's own step-detail vocabulary, not the
+    digest's) can reuse the identical mapping instead of duplicating
+    it."""
     return _STAGE_STATUS_MAP.get(raw, "pending")
 
 
@@ -125,7 +133,7 @@ def build_digest(
     stages = []
     metrics: list[dict[str, Any]] = []
     for stage in status.stages:
-        digest_status = _digest_stage_status(stage.status)
+        digest_status = digest_stage_status(stage.status)
         stage_attempts = attempts.get(stage.name)
         if stage_attempts is None:
             stage_attempts = 0 if digest_status == "pending" else 1

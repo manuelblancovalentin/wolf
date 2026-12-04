@@ -22,12 +22,13 @@ invisibly to WOLF -- so this never claims a true DAG. See the
 
 from __future__ import annotations
 
+import time
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Any, Optional
 
 from wolf import __version__
-from wolf.status import load_resolved_manifest
+from wolf.status import load_resolved_manifest, load_status
 
 SNAPSHOT_SCHEMA = "wolf.snapshot/v1"
 
@@ -44,6 +45,21 @@ _LIMITATIONS = {
         "persist a point-in-time copy of resolved environment "
         "variables at run start, so this may have drifted from "
         "whatever was actually in effect when the run itself started."
+    ),
+    "inferred": (
+        "stages[].inferred is true when that stage's status came from "
+        "the tolerant, older-flow-revision fallback (matching the "
+        "stage name as a component of a flow.status step path, rather "
+        "than an exact match against this run's own frozen flow "
+        "snapshot) -- a run predating today's Python backend typically "
+        "shows this. false for an exact match."
+    ),
+    "totals_as_of": (
+        "run.totals_as_of is this snapshot's own generation time, not "
+        "a timestamp frozen by the run itself -- total_real_seconds/"
+        "total_cpu_seconds (when present) are a live read of a still-"
+        "running run's own current totals, so two snapshots of the "
+        "same in-progress run will differ."
     ),
 }
 
@@ -84,6 +100,47 @@ def resolve_run_identity(run_directory: Path, manifest: dict[str, Any]) -> Simpl
 
 def _relative_posix(path: Path, run_directory: Path) -> str:
     return PurePosixPath(path.relative_to(run_directory)).as_posix()
+
+
+def _iso(unix_time: Optional[float]) -> Optional[str]:
+    """Same ISO-8601 UTC shape as `wolf.digest.now_iso`, for a real
+    unix timestamp instead of "now". `None` in, `None` out."""
+    if unix_time is None:
+        return None
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(unix_time))
+
+
+def _stage_steps(
+    run_directory: Path, backend: str, stage: str,
+) -> list[dict[str, Any]]:
+    """`stages[].steps[]` -- this stage's own direct members (one level
+    of real detail, the same `stage_step_detail` gives `wolf status
+    --watch`'s expanded view), each with its real started/ended
+    timestamps from `stage_step_timestamps`. Cadence-flowtool only
+    today (no other backend has an equivalent step-detail hook yet);
+    [] for any other backend or an unrecognized stage name."""
+    if backend != "cadence-flowtool":
+        return []
+    from wolf.backend.cadence_genus import (
+        stage_path_prefix, stage_step_detail, stage_step_timestamps,
+    )
+    from wolf.digest import digest_stage_status
+
+    detail = stage_step_detail(run_directory, stage)
+    timestamps = stage_step_timestamps(run_directory, stage)
+    prefix = stage_path_prefix(run_directory, stage)
+    steps = []
+    for name, status, _elapsed in detail:
+        started, ended = timestamps.get(name, (None, None))
+        steps.append({
+            # Same succeeded/running/pending/failed/stalled/skipped
+            # vocabulary as stages[].status, not stage_step_detail's
+            # own internal complete/running/pending/failed words.
+            "name": name, "path": f"{prefix}.{name}" if prefix else None,
+            "status": digest_stage_status(status),
+            "started": _iso(started), "ended": _iso(ended),
+        })
+    return steps
 
 
 def attribute_outputs_and_reports(
@@ -193,18 +250,26 @@ def _config_section(manifest: dict[str, Any], environment_name: Optional[str]) -
         return None
 
 
-def build_snapshot(run_directory: Path, *, environment_name: Optional[str] = None) -> dict[str, Any]:
+def build_snapshot(
+    run_directory: Path, *, environment_name: Optional[str] = None, skip_pending: bool = False,
+) -> dict[str, Any]:
     """Assemble the full `wolf.snapshot/v1` document for an existing
     run -- read-only throughout, safe to call on a run that's still in
-    progress or one that never got past `wolf run --plan`."""
+    progress or one that never got past `wolf run --plan`.
+
+    Every planned stage/step is included by default, pending and
+    skipped ones too (the status layer already walks the full declared
+    stage list) -- pass `skip_pending=True` to trim both down to only
+    the stages/steps with real evidence."""
     from wolf.backend import get_backend
-    from wolf.digest import build_digest
+    from wolf.digest import build_digest, now_iso
 
     run_directory = run_directory.expanduser().resolve()
     manifest = load_resolved_manifest(run_directory)
     identity = resolve_run_identity(run_directory, manifest)
 
     digest = build_digest(identity, run_directory, run_number=run_directory.name)
+    run_status = load_status(run_directory, backend_hint=identity.backend)
 
     try:
         stage_names = list(get_backend(identity.backend).stages(run_directory))
@@ -212,14 +277,40 @@ def build_snapshot(run_directory: Path, *, environment_name: Optional[str] = Non
         stage_names = [stage["name"] for stage in digest["stages"]]
 
     attribution = attribute_outputs_and_reports(run_directory, identity.design_name, stage_names)
-    stages = [
-        {**stage, **attribution.get(stage["name"], {"outputs": [], "reports": []})}
-        for stage in digest["stages"]
-    ]
+    stage_times: dict[str, tuple[Optional[float], Optional[float]]] = {}
+    if identity.backend == "cadence-flowtool":
+        from wolf.backend.cadence_genus import genus_run_stage_timestamps
+
+        try:
+            stage_times = genus_run_stage_timestamps(run_directory)
+        except OSError:
+            stage_times = {}
+
+    stages = []
+    for stage in digest["stages"]:
+        name = stage["name"]
+        if skip_pending and stage["status"] in ("pending", "skipped"):
+            continue
+        started, ended = stage_times.get(name, (None, None))
+        steps = _stage_steps(run_directory, identity.backend, name)
+        if skip_pending:
+            steps = [step for step in steps if step["status"] not in ("pending", "skipped")]
+        stages.append({
+            **stage,
+            **attribution.get(name, {"outputs": [], "reports": []}),
+            "started": _iso(started), "ended": _iso(ended),
+            "steps": steps,
+        })
+
+    has_run_level_totals = any(
+        metric.get("stage") is None for metric in digest.get("metrics", [])
+    )
+    totals_as_of = now_iso() if has_run_level_totals else None
 
     return {
         "schema": SNAPSHOT_SCHEMA,
         "wolf_version": __version__,
+        "generated_at": now_iso(),
         "run": {
             "directory": str(run_directory),
             "environment": environment_name or manifest.get("environment"),
@@ -227,6 +318,10 @@ def build_snapshot(run_directory: Path, *, environment_name: Optional[str] = Non
             "process": identity.process,
             "backend": identity.backend,
             "flow_sha": digest.get("flow_sha"),
+            "status": run_status.state,
+            "failed_stage": run_status.failed_stage,
+            "stalled_stage": run_status.stalled_stage,
+            "totals_as_of": totals_as_of,
         },
         "config": _config_section(manifest, environment_name),
         "inputs": _inputs_section(manifest),
@@ -253,6 +348,11 @@ def render_human(snapshot: dict[str, Any]) -> None:
     if run.get("environment"):
         ui.key_value("Environment", run["environment"])
     ui.key_value("Run directory", run["directory"])
+    ui.key_value("Status", run.get("status", "unknown"))
+    if run.get("failed_stage"):
+        ui.key_value("Failed stage", run["failed_stage"])
+    if run.get("stalled_stage"):
+        ui.key_value("Stalled stage", run["stalled_stage"])
     if run.get("flow_sha"):
         ui.key_value("Flow sha", run["flow_sha"])
     if snapshot.get("config") is None:
@@ -262,11 +362,13 @@ def render_human(snapshot: dict[str, Any]) -> None:
     table.add_column("Stage")
     table.add_column("Status")
     table.add_column("Attempts", justify="right")
+    table.add_column("Steps", justify="right")
     table.add_column("Outputs", justify="right")
     table.add_column("Reports", justify="right")
     for stage in snapshot["stages"]:
         table.add_row(
             stage["name"], stage["status"], str(stage["attempts"]),
+            str(len(stage.get("steps", ()))),
             str(len(stage.get("outputs", ()))), str(len(stage.get("reports", ()))),
         )
     ui.console.print(table)

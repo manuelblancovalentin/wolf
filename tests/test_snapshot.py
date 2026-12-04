@@ -191,6 +191,48 @@ class BuildSnapshotTests(unittest.TestCase):
         self.assertIn("dependency_graph", snapshot["limitations"])
         self.assertIn("config", snapshot["limitations"])
 
+    def test_run_carries_status_failed_stage_stalled_stage_and_generated_at(self):
+        self._write_manifest()
+        (self.run_directory / "wolf.stage-results").write_text(
+            "syn_generic|complete|120.0\nsyn_opt|failed|30.0\n", encoding="utf-8",
+        )
+        snapshot = build_snapshot(self.run_directory)
+        self.assertEqual(snapshot["run"]["status"], "failed")
+        self.assertEqual(snapshot["run"]["failed_stage"], "syn_opt")
+        self.assertIsNone(snapshot["run"]["stalled_stage"])
+        self.assertIsInstance(snapshot["generated_at"], str)
+        self.assertTrue(snapshot["generated_at"].endswith("Z"))
+
+    def test_every_planned_stage_is_listed_by_default_pending_included(self):
+        self._write_manifest()
+        (self.run_directory / "wolf.stage-results").write_text(
+            "syn_generic|complete|120.0\n", encoding="utf-8",
+        )
+        snapshot = build_snapshot(self.run_directory)
+        names = {stage["name"] for stage in snapshot["stages"]}
+        self.assertIn("syn_generic", names)
+        self.assertIn("postroute", names)  # never reached, still listed
+        postroute = next(s for s in snapshot["stages"] if s["name"] == "postroute")
+        self.assertEqual(postroute["status"], "pending")
+        self.assertIsNone(postroute["started"])
+        self.assertIsNone(postroute["ended"])
+        self.assertEqual(postroute["steps"], [])
+
+    def test_skip_pending_drops_stages_with_no_evidence(self):
+        self._write_manifest()
+        (self.run_directory / "wolf.stage-results").write_text(
+            "syn_generic|complete|120.0\n", encoding="utf-8",
+        )
+        snapshot = build_snapshot(self.run_directory, skip_pending=True)
+        names = {stage["name"] for stage in snapshot["stages"]}
+        self.assertIn("syn_generic", names)
+        self.assertNotIn("postroute", names)
+
+    def test_totals_as_of_is_none_without_any_run_level_metric(self):
+        self._write_manifest()
+        snapshot = build_snapshot(self.run_directory)
+        self.assertIsNone(snapshot["run"]["totals_as_of"])
+
     def test_no_absolute_run_directory_path_leaks_into_stage_or_input_entries(self):
         """The run directory's own absolute path is legitimately shown
         once, in run.directory -- but never duplicated anywhere else

@@ -3,6 +3,25 @@
 All notable user-visible changes to the installed `wolf` CLI and its bundled
 shell/flow files are listed here, newest first.
 
+## 0.1.8
+
+- `wolf.digest.json`/`wolf snapshot`: a stage recorded `stalled` or
+  `skipped` by `wolf status` now carries that same status into the
+  digest and the snapshot, instead of both collapsing to a misleading
+  `pending`.
+- `wolf snapshot`: `run.status`/`run.failed_stage`/`run.stalled_stage`
+  (the same vocabulary `wolf status`'s own JSON form already uses),
+  `generated_at` (this snapshot's own generation time), and
+  `run.totals_as_of` (when the run has a run-level totals metric at
+  all) are new. Every stage this run's own flow plans is now listed by
+  default, in flow order -- one not yet reached shows `pending` (or
+  `skipped`) with empty `outputs`/`reports`/`steps` instead of being
+  left out; pass `--skip-pending` to list only stages/steps with real
+  evidence, matching the previous behavior. Each stage gains real
+  `started`/`ended` timestamps and a new `steps[]` (name/path/status/
+  started/ended), mirroring `wolf status --watch`'s own expanded view
+  (cadence-flowtool only for now).
+
 ## 0.1.7
 
 - A project flow that declares its own flow structure directly in its

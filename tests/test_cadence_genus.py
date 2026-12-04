@@ -4574,6 +4574,104 @@ class FlowkitYamlFlowTests(unittest.TestCase):
         self.assertEqual(states["report_place_subflow"], "pending")
 
 
+class GenusRunStageTimestampsTests(unittest.TestCase):
+    """Per-stage real started/ended unix timestamps, for wolf.snapshot's
+    own per-stage fields -- built on the same YAML-native flow fixture
+    as FlowkitYamlFlowTests, with real starting/terminal pairs added so
+    both sources (flow.status for floorplan, wolf.step-status for
+    prects) actually have something to report."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="wolf-genus-stage-times-")
+        self.root = Path(self.temporary.name)
+        self.run_directory = self.root / "work" / "efpga_fabric.10"
+        self.run_directory.mkdir(parents=True)
+        self.scripts_directory = self.run_directory / "scripts.1"
+        self.scripts_directory.mkdir()
+        (self.scripts_directory / "common_flows.tcl").write_text(
+            "# no create_flow here -- Flowkit declares flows in YAML\n", encoding="utf-8",
+        )
+        flow_yaml = self.run_directory / "flow.efpga_fabric.yaml"
+        flow_yaml.write_text(
+            "flow_current:\n"
+            "  - implementation\n"
+            "flows:\n"
+            "  implementation:\n"
+            "    args: -tool innovus -skip_metric -tool_options -disable_user_startup\n"
+            "    steps:\n"
+            "      - floorplan:\n"
+            "          steps:\n"
+            "            - block_start:\n"
+            "            - block_finish:\n"
+            "      - prects:\n"
+            "          steps:\n"
+            "            - block_start:\n"
+            "            - init_innovus:\n",
+            encoding="utf-8",
+        )
+        (self.run_directory / "wolf.resolved.yaml").write_text(
+            yaml.safe_dump({
+                "scripts_directory": str(self.scripts_directory), "flow_yaml": str(flow_yaml),
+            }),
+            encoding="utf-8",
+        )
+        # floorplan: a real starting/complete pair for each of its two
+        # leaves, from flow.status alone (no wolf.step-status record).
+        (self.run_directory / "flow.status").write_text(
+            "{status starting time 1700000000 errors {} "
+            "steps_run {str flow_current.implementation.floorplan.block_start}}\n"
+            "{status complete time 1700000010 errors {} "
+            "steps_run {str flow_current.implementation.floorplan.block_start}}\n"
+            "{status starting time 1700000010 errors {} "
+            "steps_run {str flow_current.implementation.floorplan.block_finish}}\n"
+            "{status complete time 1700000020 errors {} "
+            "steps_run {str flow_current.implementation.floorplan.block_finish}}\n",
+            encoding="utf-8",
+        )
+        # prects: block_start finished, init_innovus still running --
+        # from wolf.step-status instead.
+        (self.run_directory / "wolf.step-status").write_text(
+            "block_start|starting|1700000500|"
+            "flow_current.implementation.prects.block_start\n"
+            "block_start|success|1700000550|"
+            "flow_current.implementation.prects.block_start\n"
+            "init_innovus|starting|1700000600|"
+            "flow_current.implementation.prects.init_innovus\n",
+            encoding="utf-8",
+        )
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_a_finished_stage_reports_its_earliest_start_and_latest_end(self):
+        from wolf.backend.cadence_genus import genus_run_stage_timestamps
+        times = genus_run_stage_timestamps(self.run_directory)
+        self.assertEqual(times["floorplan"], (1700000000.0, 1700000020.0))
+
+    def test_a_stage_with_a_still_running_leaf_reports_no_end_yet(self):
+        from wolf.backend.cadence_genus import genus_run_stage_timestamps
+        times = genus_run_stage_timestamps(self.run_directory)
+        started, ended = times["prects"]
+        self.assertEqual(started, 1700000500.0)
+        self.assertIsNone(ended)
+
+    def test_a_stage_with_no_evidence_at_all_is_simply_absent(self):
+        from wolf.backend.cadence_genus import genus_run_stage_timestamps
+        times = genus_run_stage_timestamps(self.run_directory)
+        self.assertNotIn("not-a-real-stage", times)
+
+    def test_stage_step_timestamps_gives_the_same_per_member_pairs(self):
+        from wolf.backend.cadence_genus import stage_step_timestamps
+        floorplan = stage_step_timestamps(self.run_directory, "floorplan")
+        self.assertEqual(floorplan["block_start"], (1700000000.0, 1700000010.0))
+        self.assertEqual(floorplan["block_finish"], (1700000010.0, 1700000020.0))
+        prects = stage_step_timestamps(self.run_directory, "prects")
+        self.assertEqual(prects["block_start"], (1700000500.0, 1700000550.0))
+        started, ended = prects["init_innovus"]
+        self.assertEqual(started, 1700000600.0)
+        self.assertIsNone(ended)
+
+
 class StatusPendingNotUnknownTests(unittest.TestCase):
     """Real bug, surfaced by the Flowkit fixture above but not specific
     to it: wolf.status's own `inferred.get(name, "unknown" if inferred

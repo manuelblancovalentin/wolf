@@ -32,7 +32,7 @@ def command_snapshot(args: argparse.Namespace) -> int:
     if resolved is None:
         return 0
     run, environment = resolved
-    snapshot = build_snapshot(run, environment_name=environment)
+    snapshot = build_snapshot(run, environment_name=environment, skip_pending=args.skip_pending)
     if args.json:
         print(json.dumps(snapshot, sort_keys=True, indent=2))
     else:
@@ -47,4 +47,8 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument("--run", help="run directory or active-environment run ID")
     parser.add_argument("--environment", help="environment used for latest-run lookup and the config section")
     parser.add_argument("--json", action="store_true", help="emit wolf.snapshot/v1 JSON")
+    parser.add_argument(
+        "--skip-pending", action="store_true",
+        help="list only stages/steps with real evidence, instead of every planned one",
+    )
     parser.set_defaults(handler=command_snapshot, ui_kind="run", ui_section="WOLF run snapshot")

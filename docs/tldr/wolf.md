@@ -173,10 +173,15 @@
 
 `wolf monitor`
 
-- Assemble a read-only snapshot of one run (identity, config, inputs, per-stage
-  status and real output files) -- stdout only, redirect it yourself:
+- Assemble a read-only snapshot of one run (identity, config, inputs, every
+  planned stage/step with status and real output files) -- stdout only,
+  redirect it yourself:
 
 `wolf snapshot --run {{/path/to/run}} --json > {{snapshot.json}}`
+
+- Same, but only stages/steps with real evidence (no pending/skipped ones):
+
+`wolf snapshot --run {{/path/to/run}} --json --skip-pending > {{snapshot.json}}`
 
 - Report basic installation and runtime facts:
 
