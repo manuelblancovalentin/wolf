@@ -217,6 +217,18 @@ row naming the changed step bodies are written, and
 is repointed at it.
 .I environment
 defaults to the active environment when omitted.
+.TP
+.BI "wolf flow describe " "package-id" " [--json]"
+Describe a flow package's own real stage/step structure and each leaf
+step's own real Tcl/YAML body, read directly from its installed content
+\(em independent of any particular environment or run. Emits schema
+.B wolf.flow-describe/v1
+with
+.BR --json ,
+otherwise a human-readable summary table. Describes the package's own
+currently installed, pinned revision; WOLF has no multi-revision history
+per package id to select an older one from. Never writes anything; see
+.BR "docs/FLOW_DESCRIBE.md" .
 .SH PDK COMMANDS
 .TP
 .B wolf pdk list
@@ -452,6 +464,16 @@ Emit the bundle as JSON instead of a human-readable summary.
 .TP
 .B wolf snapshot --skip-pending
 List only stages/steps with real evidence, instead of every planned one.
+.TP
+.B wolf snapshot --qor
+Emit the full
+.B wolf.qor/v1
+QoR companion instead \(em every real, safe metric this run's own
+.B flow.metrics
+carries, per stage (not just the small headline subset
+.B wolf.snapshot/v1
+itself carries). See
+.BR docs/QOR.md .
 .TP
 .B wolf monitor
 A full-screen Textual TUI for the active environment's latest run -- a

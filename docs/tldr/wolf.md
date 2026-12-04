@@ -84,6 +84,10 @@
 
 `wolf flow snapshot {{environment}}`
 
+- Describe a flow package's own real stage/step structure and step bodies:
+
+`wolf flow describe {{flow/cern-tsmc28-efpga-fabric}} --json`
+
 - List all pdk/* registry manifests, or show one in detail:
 
 `wolf pdk {{list|info tsmc65}}`
@@ -182,6 +186,10 @@
 - Same, but only stages/steps with real evidence (no pending/skipped ones):
 
 `wolf snapshot --run {{/path/to/run}} --json --skip-pending > {{snapshot.json}}`
+
+- Emit the full QoR companion (every real metric, not just the headline subset):
+
+`wolf snapshot --run {{/path/to/run}} --qor > {{snapshot.qor.json}}`
 
 - Report basic installation and runtime facts:
 

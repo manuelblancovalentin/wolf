@@ -3,6 +3,33 @@
 All notable user-visible changes to the installed `wolf` CLI and its bundled
 shell/flow files are listed here, newest first.
 
+## 0.1.9
+
+- `wolf snapshot --qor`: a new, separate, read-only, on-demand
+  companion document (schema `wolf.qor/v1`) carrying every real, safe
+  QoR metric a cadence-flowtool run's own `flow.metrics` contains --
+  not just the small fixed headline subset `wolf.snapshot/v1` itself
+  now carries per stage (`stages[].metrics`). Extracted from
+  `flow.metrics`'s own `snapshots` tree through a curated, closed
+  allowlist (`wolf.backend.cadence_metrics`) that never emits a metric
+  tagged with an instance/net/cell/pin-identifying key, mirroring
+  `wolf.digest.json`'s own "closed vocabulary" rule. See `docs/QOR.md`
+  for what this intentionally omits (histograms, floorplan geometry,
+  worst-N timing paths, per-block area) and why: no safe, populated
+  real data source for any of them exists in `flow.metrics` today.
+- `wolf snapshot`: `stages[].steps[]` gained `log`/`invocation` (the
+  owning stage's own real log file and retry count -- Flowtool logs
+  and retries a whole stage at a time, so every step in it shares both).
+- `wolf flow describe <package-id> [--json]`: a new command describing
+  a flow package's own real stage/step structure and each leaf step's
+  own real Tcl/YAML body, read from its installed content independent
+  of any run (schema `wolf.flow-describe/v1`, see
+  `docs/FLOW_DESCRIBE.md`). Describes the package's own currently
+  pinned revision -- WOLF's package model has no history of older
+  ones to select from. A leaf step's body is withheld (not redacted)
+  whenever it looks like it embeds a real design hierarchy
+  instance/pin path, rather than guessing at a safe edit.
+
 ## 0.1.8
 
 - `wolf.digest.json`/`wolf snapshot`: a stage recorded `stalled` or
