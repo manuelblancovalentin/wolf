@@ -61,6 +61,21 @@ _LIMITATIONS = {
         "running run's own current totals, so two snapshots of the "
         "same in-progress run will differ."
     ),
+    "qor": (
+        "run.qor is a suggested companion file name (wolf.qor/v1, see "
+        "`wolf snapshot --qor`), not a path wolf itself wrote anywhere "
+        "-- like this document, the companion only ever prints to "
+        "stdout; null means this run has no flow.metrics yet, not that "
+        "the companion failed."
+    ),
+    "step_log_and_invocation": (
+        "stages[].steps[].log and .invocation are stage-level, not "
+        "step-level -- Flowtool logs and retries a whole stage "
+        "invocation at a time, so every step within one stage shares "
+        "its stage's own log file (overwritten on retry, latest "
+        "attempt only) and the same invocation number (that stage's "
+        "own real retry count, from flow.status.d/)."
+    ),
 }
 
 
@@ -122,13 +137,23 @@ def _stage_steps(
     if backend != "cadence-flowtool":
         return []
     from wolf.backend.cadence_genus import (
-        stage_path_prefix, stage_step_detail, stage_step_timestamps,
+        stage_attempt_counts, stage_path_prefix, stage_step_detail, stage_step_timestamps,
     )
     from wolf.digest import digest_stage_status
 
     detail = stage_step_detail(run_directory, stage)
     timestamps = stage_step_timestamps(run_directory, stage)
     prefix = stage_path_prefix(run_directory, stage)
+    # Flowtool logs per stage invocation, not per step -- every step in
+    # a stage shares its one real log file (`flowtool.<stage>.log`,
+    # overwritten on retry, same "latest only" limitation flow.status
+    # itself already has). `invocation` mirrors that: the stage's own
+    # real retry count (`stage_attempt_counts`, counted from
+    # `flow.status.d/` file names), applied to every step in it -- never
+    # a fabricated per-step number no file on disk actually carries.
+    log_path = run_directory / f"flowtool.{stage}.log"
+    log_relpath = _relative_posix(log_path, run_directory) if log_path.is_file() else None
+    invocation = stage_attempt_counts(run_directory).get(stage)
     steps = []
     for name, status, _elapsed in detail:
         started, ended = timestamps.get(name, (None, None))
@@ -139,6 +164,7 @@ def _stage_steps(
             "name": name, "path": f"{prefix}.{name}" if prefix else None,
             "status": digest_stage_status(status),
             "started": _iso(started), "ended": _iso(ended),
+            "log": log_relpath, "invocation": invocation,
         })
     return steps
 
@@ -278,13 +304,20 @@ def build_snapshot(
 
     attribution = attribute_outputs_and_reports(run_directory, identity.design_name, stage_names)
     stage_times: dict[str, tuple[Optional[float], Optional[float]]] = {}
+    headline_metrics: dict[str, list[dict[str, Any]]] = {}
+    qor_available = False
     if identity.backend == "cadence-flowtool":
         from wolf.backend.cadence_genus import genus_run_stage_timestamps
+        from wolf.backend.cadence_metrics import extract_qor_metrics, load_flow_metrics
+        from wolf.qor import headline_metrics_by_stage
 
         try:
             stage_times = genus_run_stage_timestamps(run_directory)
         except OSError:
             stage_times = {}
+        qor_available = load_flow_metrics(run_directory) is not None
+        if qor_available:
+            headline_metrics = headline_metrics_by_stage(extract_qor_metrics(run_directory))
 
     stages = []
     for stage in digest["stages"]:
@@ -300,6 +333,7 @@ def build_snapshot(
             **attribution.get(name, {"outputs": [], "reports": []}),
             "started": _iso(started), "ended": _iso(ended),
             "steps": steps,
+            "metrics": headline_metrics.get(name, []),
         })
 
     has_run_level_totals = any(
@@ -322,6 +356,7 @@ def build_snapshot(
             "failed_stage": run_status.failed_stage,
             "stalled_stage": run_status.stalled_stage,
             "totals_as_of": totals_as_of,
+            "qor": f"{run_directory.name}.qor.json" if qor_available else None,
         },
         "config": _config_section(manifest, environment_name),
         "inputs": _inputs_section(manifest),

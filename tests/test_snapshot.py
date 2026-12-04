@@ -216,7 +216,34 @@ class BuildSnapshotTests(unittest.TestCase):
         self.assertEqual(postroute["status"], "pending")
         self.assertIsNone(postroute["started"])
         self.assertIsNone(postroute["ended"])
-        self.assertEqual(postroute["steps"], [])
+        # postroute is a recognized bundled STAGE_ORDER name, so its
+        # own real (bundled) step tree is still listed, every member
+        # pending -- an unrecognized/no-flow-snapshot stage is the
+        # only case that gets [].
+        self.assertTrue(all(step["status"] == "pending" for step in postroute["steps"]))
+        self.assertTrue(len(postroute["steps"]) > 0)
+        # Never reached -- no log file, no flow.status.d attempt record.
+        self.assertTrue(all(step["log"] is None for step in postroute["steps"]))
+        self.assertTrue(all(step["invocation"] is None for step in postroute["steps"]))
+
+    def test_a_steps_log_and_invocation_are_its_stages_own(self):
+        """Flowtool logs and retries a whole stage at a time -- every
+        step within syn_generic shares that one real log file and
+        retry count, not a fabricated per-step value."""
+        self._write_manifest()
+        (self.run_directory / "wolf.stage-results").write_text(
+            "syn_generic|complete|120.0\n", encoding="utf-8",
+        )
+        (self.run_directory / "flowtool.syn_generic.log").write_text("ok\n", encoding="utf-8")
+        (self.run_directory / "flow.status.d").mkdir()
+        (self.run_directory / "flow.status.d" / "syn_generic").write_text("", encoding="utf-8")
+        (self.run_directory / "flow.status.d" / "syn_generic_1").write_text("", encoding="utf-8")
+        snapshot = build_snapshot(self.run_directory)
+        syn_generic = next(s for s in snapshot["stages"] if s["name"] == "syn_generic")
+        self.assertTrue(len(syn_generic["steps"]) > 0)
+        for step in syn_generic["steps"]:
+            self.assertEqual(step["log"], "flowtool.syn_generic.log")
+            self.assertEqual(step["invocation"], 2)
 
     def test_skip_pending_drops_stages_with_no_evidence(self):
         self._write_manifest()
@@ -232,6 +259,25 @@ class BuildSnapshotTests(unittest.TestCase):
         self._write_manifest()
         snapshot = build_snapshot(self.run_directory)
         self.assertIsNone(snapshot["run"]["totals_as_of"])
+
+    def test_qor_pointer_is_none_without_flow_metrics(self):
+        self._write_manifest()
+        snapshot = build_snapshot(self.run_directory)
+        self.assertIsNone(snapshot["run"]["qor"])
+
+    def test_qor_pointer_and_headline_metrics_once_flow_metrics_exists(self):
+        import json
+
+        self._write_manifest()
+        (self.run_directory / "flow.metrics").write_text(json.dumps({
+            "metric_cfgs": [], "snapshots": [{"name": "syn_generic", "metrics": [
+                {"name": "design.density", "value": "0.5"},
+            ]}],
+        }), encoding="utf-8")
+        snapshot = build_snapshot(self.run_directory)
+        self.assertEqual(snapshot["run"]["qor"], f"{self.run_directory.name}.qor.json")
+        syn_generic = next(s for s in snapshot["stages"] if s["name"] == "syn_generic")
+        self.assertEqual(syn_generic["metrics"][0]["name"], "design.density")
 
     def test_no_absolute_run_directory_path_leaks_into_stage_or_input_entries(self):
         """The run directory's own absolute path is legitimately shown

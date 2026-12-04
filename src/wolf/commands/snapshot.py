@@ -10,6 +10,7 @@ import json
 
 from wolf import ui
 from wolf.commands.common import resolve_environment_name
+from wolf.qor import build_qor_companion
 from wolf.snapshot import build_snapshot, render_human
 from wolf.status import select_run
 
@@ -32,6 +33,13 @@ def command_snapshot(args: argparse.Namespace) -> int:
     if resolved is None:
         return 0
     run, environment = resolved
+    if args.qor:
+        companion = build_qor_companion(run, environment_name=environment)
+        if companion is None:
+            ui.info(f"No flow.metrics yet for run {run}; nothing to report.")
+            return 0
+        print(json.dumps(companion, sort_keys=True, indent=2))
+        return 0
     snapshot = build_snapshot(run, environment_name=environment, skip_pending=args.skip_pending)
     if args.json:
         print(json.dumps(snapshot, sort_keys=True, indent=2))
@@ -50,5 +58,9 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument(
         "--skip-pending", action="store_true",
         help="list only stages/steps with real evidence, instead of every planned one",
+    )
+    parser.add_argument(
+        "--qor", action="store_true",
+        help="emit the wolf.qor/v1 QoR companion (every real metric flow.metrics carries) instead",
     )
     parser.set_defaults(handler=command_snapshot, ui_kind="run", ui_section="WOLF run snapshot")

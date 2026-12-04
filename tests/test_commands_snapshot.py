@@ -87,6 +87,23 @@ class WolfSnapshotCliTests(unittest.TestCase):
         names = {stage["name"] for stage in json.loads(result.stdout)["stages"]}
         self.assertNotIn("syn_generic", names)
 
+    def test_qor_flag_emits_the_companion_schema(self):
+        (self.run_directory / "flow.metrics").write_text(json.dumps({
+            "metric_cfgs": [], "snapshots": [{"name": "postroute", "metrics": [
+                {"name": "design.density", "value": "0.5"},
+            ]}],
+        }), encoding="utf-8")
+        result = self.wolf("snapshot", "--run", str(self.run_directory), "--qor")
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        companion = json.loads(result.stdout)
+        self.assertEqual(companion["schema"], "wolf.qor/v1")
+        self.assertEqual(companion["stages"][0]["name"], "postroute")
+
+    def test_qor_flag_with_no_flow_metrics_reports_nothing_to_report(self):
+        result = self.wolf("snapshot", "--run", str(self.run_directory), "--qor")
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertIn("No flow.metrics", result.stdout + result.stderr)
+
     def test_the_command_never_writes_anything(self):
         before = self._all_files()
         result = self.wolf("snapshot", "--run", str(self.run_directory), "--json")
