@@ -919,11 +919,43 @@ canonical-path state, for both a stage's direct members and a nested
 sub-flow's own leaf descendants, always preferring the live event when
 one exists.
 
+### Feature-gated members and scheduled flows
+
+A YAML-native flow can leave members out of a run with an `enabled:`
+feature condition (`tmr_set_place_distance: {enabled: "tmr_design"}`).
+`wolf.backend.flow_features` evaluates these conditions (`!`, `&&`, `||`,
+parentheses) against the run's own frozen flow YAML -- its top-level
+`features:` list plus each flow's own -- so a subflow never waits for a
+member the run leaves out, and a feature-disabled stage shows `skipped`.
+An unreadable condition counts as enabled. `get_feature` conditions in
+Tcl `create_flow` member lists are not evaluated; for those, a stage
+whose reported steps all finished counts as complete once a later stage
+has started, and no step stays `running` inside a stage that has ended
+(it shows `complete` if every leaf that reported finished, else
+`unknown`).
+
+A step that calls `schedule_flow -flow <name>` starts a separate
+Flowtool flow (a report flow, typically) in its own tool session. Its
+records carry paths relative to that flow (`report_start`) plus
+`child_of`, the flows it was scheduled from; WOLF places them under the
+scheduling step
+(`flow_current.implementation.prects.report_place_subflow.report_place.report_start`),
+and does the same for `wolf.step-status` lines (`report_place.report_start`),
+choosing the instance most recently started before the line when a
+report flow is reused by several stages. The scheduled flow's own status
+file, `flow.status.d/<stage>.<subflow>.<flow>`, ends with a `script
+run_flow` record when the flow finishes. Until then the scheduling
+subflow -- and its stage -- show `running`, so a stage stays running
+while its report flow runs, and its `ended` time includes it.
+
 Each event also carries a real timestamp, so `wolf status --watch` can
 show not just *that* something is running but *how long* it has been:
-`genus_run_active_elapsed` derives the current invocation's own elapsed
-time from `wolf.step-status`'s earliest timestamp (shown on the
-currently-running stage's own row in the Stages table). That renders as
+`genus_run_active_elapsed` gives the running stage's own elapsed time:
+now minus the start of the most recently started stage that has not
+finished (shown on that stage's row in the Stages table). One `wolf run`
+covers several stages and keeps one `wolf.step-status` for all of them,
+so the file's earliest timestamp is the run's start, not the stage's;
+it is only a fallback for a run with no resolvable stage structure. That renders as
 a blinking `HH:MM:SS` -- the one visual cue that a number is actively
 ticking up in place, not a stale snapshot sitting next to live
 spinners.

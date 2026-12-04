@@ -3,6 +3,33 @@
 All notable user-visible changes to the installed `wolf` CLI and its bundled
 shell/flow files are listed here, newest first.
 
+## 0.1.11
+
+- `wolf status`, `wolf monitor`, `wolf status --watch`: a running stage's
+  elapsed time now counts from that stage's own start, not from the
+  start of the run. `wolf status --json` gives the running stage an
+  `elapsed_seconds` too.
+- The run's elapsed time is labelled: "Elapsed (wall clock)" is the time
+  from the first stage's start to the last recorded end (or now), and
+  "Stage time (sum)" the sum of the stages' own times. In
+  `wolf status --json`, `run.elapsed_seconds` is now the wall-clock time
+  when stage times are known (`run.elapsed_basis: wall-clock`), and
+  `run.stage_seconds` the sum, which `run.elapsed_seconds` used to be.
+- A YAML-native flow's `enabled:` feature conditions are evaluated: a
+  subflow no longer stays "running" forever waiting for a member its
+  feature leaves out, and a feature-disabled stage shows `skipped` from
+  the start. No step stays "running" inside a stage that has ended.
+- Flows a stage starts with `schedule_flow` (report flows) are now
+  attributed to the step that scheduled them: the report subflow shows
+  `running` while its report flow runs and `succeeded` after, with its
+  time, and the stage stays running until its report flow ends.
+  `wolf snapshot` gains `stages[].scheduled_flows[]`, and a step status
+  `unknown`.
+- `wolf flow describe`: a stage or step with an `enabled:` feature
+  condition carries it as `enabled`.
+- Status views read the frozen flow YAML once per change instead of
+  several times per refresh.
+
 ## 0.1.10
 
 - `wolf snapshot --qor` now reads the structured detail in `flow.metrics`'s

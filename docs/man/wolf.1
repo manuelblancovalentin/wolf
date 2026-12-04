@@ -408,13 +408,34 @@ when a WOLF environment is active; otherwise it is required.
 .TP
 .B wolf status
 Show execution state, stage timing, and available backend metrics for the
-active environment's latest run.
+active environment's latest run. A running stage's elapsed time counts from
+that stage's own start.
+.B "Elapsed (wall clock)"
+is the time from the first stage's start to the last recorded end, or to
+now while a stage runs;
+.B "Stage time (sum)"
+adds up the stages' own times and leaves out gaps between them. A backend
+that records no stage start times shows only
+.BR "Elapsed (sum of stages)" .
+For a cadence-flowtool flow, members a run's feature conditions leave out
+are not waited for, and flows a stage starts with
+.B schedule_flow
+(report flows) count under the step that scheduled them.
 .TP
 .BI "wolf status --run " "path"
 Show status for an explicit run directory or active-environment run ID.
 .TP
 .B wolf status --json
 Emit the same status model as `wolf.status/v1` JSON.
+.B run.elapsed_seconds
+is wall-clock time when
+.B run.elapsed_basis
+is
+.BR wall-clock ,
+or the sum of stage times when it is
+.BR sum-of-stages ;
+.B run.stage_seconds
+is always the sum.
 .TP
 .B wolf status --watch
 Auto-refresh in place until the run finishes or completes/fails, with a live
