@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import shutil
 
@@ -17,6 +18,7 @@ from wolf.commands.common import resolve_environment_name
 from wolf.commands.env import _environment_path
 from wolf.context import resolve_cli_path
 from wolf.environment import environment_manifest, load_environment, resolve_declarative_environment
+from wolf.flow_describe import build_flow_description, render_human as render_flow_description_human
 from wolf.flow_snapshot import snapshot_flow
 from wolf.paths import state_root
 
@@ -124,6 +126,15 @@ def command_snapshot(args: argparse.Namespace) -> int:
     return 0
 
 
+def command_describe(args: argparse.Namespace) -> int:
+    document = build_flow_description(args.package)
+    if args.json:
+        print(json.dumps(document, sort_keys=True, indent=2))
+    else:
+        render_flow_description_human(document)
+    return 0
+
+
 def register(subparsers: argparse._SubParsersAction) -> None:
     parser = subparsers.add_parser(
         "flow", help="bootstrap independently editable, project-owned flow scripts"
@@ -178,3 +189,11 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     )
     snapshot_parser.add_argument("environment", nargs="?", help="defaults to the active environment")
     snapshot_parser.set_defaults(handler=command_snapshot, ui_kind="flow", ui_section="Flow snapshot")
+
+    describe_parser = commands.add_parser(
+        "describe",
+        help="describe a flow package's own real stage/step structure and step bodies",
+    )
+    describe_parser.add_argument("package", help="flow package id, e.g. flow/cern-tsmc28-efpga-fabric")
+    describe_parser.add_argument("--json", action="store_true", help="emit wolf.flow-describe/v1 JSON")
+    describe_parser.set_defaults(handler=command_describe, ui_kind="flow", ui_section="Flow description")
