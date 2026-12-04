@@ -81,6 +81,14 @@ _ALLOWED_PREFIXES: tuple[tuple[str, str], ...] = (
 # one of its own dotted tag segments (design.area.hinst:<block> is the
 # confirmed real example) -- never emitted regardless of its base name.
 _UNSAFE_TAG_KEYS = frozenset({"hinst", "inst", "cell", "net", "pin"})
+# What `with_design_names=True` lets through: hierarchy instance (block)
+# names only. Leaf instance, cell, net, and pin names stay out regardless.
+_DESIGN_NAME_TAG_KEYS = frozenset({"hinst"})
+# Per-block area/instance count, reported per hinst -- with design names
+# on, these become `blocks_area` rows instead of thousands of records.
+_BLOCK_AREA_METRICS = frozenset({"design.area", "design.instances"})
+MAX_BLOCK_ROWS = 300
+MAX_BLOCK_DEPTH = 3
 
 _CMP_TO_BETTER = {
     "lessBetter": "less", "moreBetter": "more", "moreBetterBelowTarget": "more",
@@ -197,7 +205,9 @@ def _walk_snapshots(
             yield from _walk_snapshots(child, step_path + (child["name"],), tool)
 
 
-def extract_qor_metrics(run_directory: Path) -> list[dict[str, Any]]:
+def extract_qor_metrics(
+    run_directory: Path, *, with_design_names: bool = False,
+) -> list[dict[str, Any]]:
     """Every real, safe QoR metric this run's own `flow.metrics`
     carries -- `{name, kind, value, unit, better, description, stage,
     step, tool, tool_version, source_file}` plus whichever of
@@ -208,10 +218,16 @@ def extract_qor_metrics(run_directory: Path) -> list[dict[str, Any]]:
     Cadence's own stage-level name, matching `derive_stage_order`'s own
     names for an unmodified flow); `step` is the dotted path of nested
     snapshot names underneath it, or `None` at the stage level itself.
-    `[]` when this run has no `flow.metrics` at all yet."""
+    `[]` when this run has no `flow.metrics` at all yet.
+
+    `with_design_names=True` also lets through a metric tagged with a
+    hierarchy instance (`hinst`, kept as its own key) -- except the
+    per-block `design.area`/`design.instances` pair, which
+    `extract_block_areas` reports as a capped table instead."""
     data = load_flow_metrics(run_directory)
     if data is None:
         return []
+    allowed_tags = _DESIGN_NAME_TAG_KEYS if with_design_names else frozenset()
     metric_cfgs = {
         entry.get("metric"): entry
         for entry in data.get("metric_cfgs", []) or []
@@ -228,7 +244,9 @@ def extract_qor_metrics(run_directory: Path) -> list[dict[str, Any]]:
                 if not isinstance(name, str):
                     continue
                 base, tags = parse_metric_name(name)
-                if _UNSAFE_TAG_KEYS & tags.keys():
+                if (_UNSAFE_TAG_KEYS - allowed_tags) & tags.keys():
+                    continue
+                if "hinst" in tags and base in _BLOCK_AREA_METRICS:
                     continue
                 kind = metric_kind(base)
                 if kind is None:
@@ -247,8 +265,59 @@ def extract_qor_metrics(run_directory: Path) -> list[dict[str, Any]]:
                     "tool": tool, "tool_version": tool_version,
                     "source_file": "flow.metrics",
                 }
-                for key in ("path_group", "analysis_view", "layer", "type", "skew_group", "delay_corner"):
+                for key in (
+                    "path_group", "analysis_view", "layer", "type", "skew_group", "delay_corner", "hinst",
+                ):
                     if key in tags:
                         record[key] = tags[key]
                 results.append(record)
     return results
+
+
+def extract_block_areas(run_directory: Path) -> dict[str, dict[str, Any]]:
+    """{stage: {"rows": [{name, area, instances}], "truncated": n}} --
+    per-block area and instance count from the `hinst`-tagged
+    `design.area`/`design.instances` metrics, as reported by the last
+    step in each stage that reports them. Only blocks at most
+    MAX_BLOCK_DEPTH hierarchy levels deep, largest MAX_BLOCK_ROWS by
+    area; `truncated` counts the blocks left out. Contains real design
+    hierarchy names -- for `with_design_names` output only."""
+    data = load_flow_metrics(run_directory)
+    if data is None:
+        return {}
+    result: dict[str, dict[str, Any]] = {}
+    for stage_node in data.get("snapshots", []) or []:
+        if not isinstance(stage_node, dict) or not isinstance(stage_node.get("name"), str):
+            continue
+        latest: dict[str, dict[str, float]] = {}
+        for _step_path, metrics, _tool in _walk_snapshots(stage_node, ()):
+            blocks: dict[str, dict[str, float]] = {}
+            for entry in metrics:
+                name = entry.get("name")
+                if not isinstance(name, str) or "hinst:" not in name:
+                    continue
+                base, tags = parse_metric_name(name)
+                block = tags.get("hinst")
+                if base not in _BLOCK_AREA_METRICS or not block or set(tags) != {"hinst"}:
+                    continue
+                parsed = parse_metric_value(entry.get("value"))
+                if parsed is None:
+                    continue
+                field = "area" if base == "design.area" else "instances"
+                blocks.setdefault(block, {})[field] = parsed[0]
+            if blocks:
+                latest = blocks
+        if not latest:
+            continue
+        rows = [
+            {
+                "name": block, "area": values.get("area"),
+                "instances": int(values["instances"]) if "instances" in values else None,
+            }
+            for block, values in latest.items()
+            if block.count("/") < MAX_BLOCK_DEPTH
+        ]
+        rows.sort(key=lambda row: (-(row["area"] or 0.0), row["name"]))
+        kept = rows[:MAX_BLOCK_ROWS]
+        result[stage_node["name"]] = {"rows": kept, "truncated": len(latest) - len(kept)}
+    return result

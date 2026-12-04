@@ -85,6 +85,43 @@ class BuildQorCompanionTests(unittest.TestCase):
         prects = next(s for s in companion["stages"] if s["name"] == "prects")
         self.assertEqual(prects["role"], "placement")
 
+    def _write_detail_run(self):
+        _write_flow_metrics(self.run_directory, {
+            "metric_cfgs": [],
+            "metadata": {"timing_data": {"t1": {"id": "t1", "type": "timing_data", "value": json.dumps([{
+                "slack": "-0.1 ns", "check_type": "setup", "view_name": "av", "path_group_name": "g",
+                "begin_point": "blk_a/q", "end_point": "blk_b/d",
+            }])}}},
+            "snapshots": [{"name": "route", "metrics": [
+                {"name": "design.density", "value": "0.5"},
+                {"name": "design.area.hinst:blk_a", "value": "4.0"},
+                {"metadata": {"id": "t1"}, "name": "timing.setup.paths"},
+            ]}],
+        })
+        (self.run_directory / "wolf.layout.route.json").write_text(json.dumps({
+            "schema": "wolf.layout-summary/v1", "stage": "route", "die": [0, 0, 1, 1],
+            "blocks": [{"name": "blk_a", "instances": 2, "rect": [0, 0, 1, 1]}],
+        }), encoding="utf-8")
+
+    def test_every_stage_carries_detail_and_no_design_names_by_default(self):
+        self._write_detail_run()
+        companion = build_qor_companion(self.run_directory)
+        route = companion["stages"][0]
+        self.assertFalse(companion["design_names"])
+        self.assertEqual(route["paths"][0]["slack"], -0.1)
+        self.assertEqual(route["layout"]["blocks"], [{"instances": 2, "rect": [0, 0, 1, 1]}])
+        self.assertNotIn("blocks_area", route)
+        self.assertNotIn("blk_", json.dumps(companion))
+
+    def test_with_design_names_adds_blocks_area_end_points_and_block_names(self):
+        self._write_detail_run()
+        companion = build_qor_companion(self.run_directory, with_design_names=True)
+        route = companion["stages"][0]
+        self.assertTrue(companion["design_names"])
+        self.assertEqual(route["blocks_area"]["rows"], [{"name": "blk_a", "area": 4.0, "instances": None}])
+        self.assertEqual(route["paths"][0]["start"], "blk_a/q")
+        self.assertEqual(route["layout"]["blocks"][0]["name"], "blk_a")
+
 
 if __name__ == "__main__":
     unittest.main()

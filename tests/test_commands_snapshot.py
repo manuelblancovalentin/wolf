@@ -104,6 +104,34 @@ class WolfSnapshotCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, msg=result.stderr)
         self.assertIn("No flow.metrics", result.stdout + result.stderr)
 
+    def test_with_design_names_requires_qor(self):
+        result = self.wolf("snapshot", "--run", str(self.run_directory), "--with-design-names")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--with-design-names only applies to --qor", result.stderr)
+
+    def test_qor_flag_with_design_names_marks_the_document(self):
+        (self.run_directory / "flow.metrics").write_text(json.dumps({
+            "metric_cfgs": [], "snapshots": [{"name": "postroute", "metrics": []}],
+        }), encoding="utf-8")
+        result = self.wolf("snapshot", "--run", str(self.run_directory), "--qor", "--with-design-names")
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertTrue(json.loads(result.stdout)["design_names"])
+
+    def test_setup_flag_emits_the_setup_schema(self):
+        (self.run_directory / "setup.demo.yaml").write_text(
+            yaml.safe_dump({"design_name": "demo", "cts_target_skew": 0.05}), encoding="utf-8",
+        )
+        result = self.wolf("snapshot", "--run", str(self.run_directory), "--setup")
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        document = json.loads(result.stdout)
+        self.assertEqual(document["schema"], "wolf.setup/v1")
+        self.assertIn("cts_target_skew", {row["name"] for row in document["variables"]})
+
+    def test_setup_flag_with_no_setup_yaml_reports_nothing_to_report(self):
+        result = self.wolf("snapshot", "--run", str(self.run_directory), "--setup")
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertIn("No frozen setup YAML", result.stdout + result.stderr)
+
     def test_the_command_never_writes_anything(self):
         before = self._all_files()
         result = self.wolf("snapshot", "--run", str(self.run_directory), "--json")

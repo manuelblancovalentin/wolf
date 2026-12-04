@@ -59,7 +59,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         ui.header(kind)
     parser = build_parser()
     args = parser.parse_args(arguments)
-    if getattr(args, "json", False) or getattr(args, "qor", False):
+    if any(getattr(args, flag, False) for flag in ("json", "qor", "setup")):
         args.suppress_ui = True
     if not getattr(args, "suppress_ui", False):
         ui.header(args.ui_kind, args.ui_section)

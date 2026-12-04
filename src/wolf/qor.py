@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 from wolf import __version__
-from wolf.backend.cadence_metrics import extract_qor_metrics, load_flow_metrics
+from wolf.backend.cadence_metadata import stage_details
+from wolf.backend.cadence_metrics import extract_block_areas, extract_qor_metrics, load_flow_metrics
 from wolf.digest import now_iso
 
 QOR_SCHEMA = "wolf.qor/v1"
@@ -70,7 +71,7 @@ def headline_metrics_by_stage(records: list[dict[str, Any]]) -> dict[str, list[d
     the way all report it), the last one encountered wins, reflecting
     that stage's own final, not an intermediate, value."""
     headline: dict[str, dict[str, dict[str, Any]]] = {}
-    tag_keys = ("path_group", "analysis_view", "layer", "type", "skew_group", "delay_corner")
+    tag_keys = ("path_group", "analysis_view", "layer", "type", "skew_group", "delay_corner", "hinst")
     for record in records:
         if record["name"] not in _HEADLINE_METRICS:
             continue
@@ -82,27 +83,51 @@ def headline_metrics_by_stage(records: list[dict[str, Any]]) -> dict[str, list[d
 
 def build_qor_companion(
     run_directory: Path, *, environment_name: Optional[str] = None,
+    with_design_names: bool = False,
 ) -> Optional[dict[str, Any]]:
     """The full `wolf.qor/v1` document for this run, or `None` when it
     has no `flow.metrics` at all yet (never an exception; the caller
     decides what "no companion yet" means -- e.g. `null` in
-    `wolf.snapshot/v1`'s own `qor` key)."""
+    `wolf.snapshot/v1`'s own `qor` key).
+
+    `with_design_names` (off by default) adds real design hierarchy
+    names: `blocks_area` per stage, timing path start/end points, and
+    the `hinst` tag on metrics. Meant only for a document kept inside
+    the project's own group."""
     run_directory = Path(run_directory).expanduser().resolve()
     raw = load_flow_metrics(run_directory)
     if raw is None:
         return None
-    records = extract_qor_metrics(run_directory)
+    records = extract_qor_metrics(run_directory, with_design_names=with_design_names)
     grouped = _group_by_stage(records)
-    stages = [
-        {"name": stage, "role": _stage_role(stage_records), "metrics": stage_records}
-        for stage, stage_records in grouped.items()
-    ]
+    details = stage_details(raw, with_design_names=with_design_names)
+    blocks = extract_block_areas(run_directory) if with_design_names else {}
+    from wolf.layout_summary import read_layout_summaries
+    layouts = read_layout_summaries(run_directory, with_design_names=with_design_names)
+    names = list(grouped)
+    names.extend(name for name in (*details, *layouts) if name not in names)
+    stages = []
+    for stage in names:
+        stage_records = grouped.get(stage, [])
+        detail = details.get(stage, {})
+        entry: dict[str, Any] = {
+            "name": stage, "role": _stage_role(stage_records), "metrics": stage_records,
+            "histograms": detail.get("histograms", []),
+            "geometry": detail.get("geometry"),
+            "paths": detail.get("paths", []),
+            "layout": layouts.get(stage),
+            "unparsed": detail.get("unparsed", []),
+        }
+        if with_design_names:
+            entry["blocks_area"] = blocks.get(stage)
+        stages.append(entry)
     return {
         "schema": QOR_SCHEMA,
         "wolf_version": __version__,
         "run_id": run_directory.name,
         "environment": environment_name,
         "generated_at": now_iso(),
+        "design_names": with_design_names,
         "source": {"tool": "cadence-flowtool", "file": "flow.metrics"},
         "stages": stages,
     }

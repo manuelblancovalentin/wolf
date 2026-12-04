@@ -4723,5 +4723,95 @@ class StatusPendingNotUnknownTests(unittest.TestCase):
         self.assertEqual(by_name["syn_opt"], "pending")
 
 
+class SetupOriginsTests(GenusFixtureTestCase):
+    """wolf.setup-origins.yaml: which layer set each setup.yaml key."""
+
+    def _origins(self, context) -> dict:
+        prepare_genus_inputs(context, self.root / "backend" / "cadence-genus")
+        document = yaml.safe_load(
+            (self.root / "backend" / "cadence-genus" / "wolf.setup-origins.yaml").read_text(encoding="utf-8")
+        )
+        self.assertEqual(document["schema"], "wolf.setup-origins/v1")
+        self.assertEqual(document["setup_yaml"], "setup.demo.yaml")
+        return document["keys"]
+
+    def test_each_layer_is_named_as_the_origin_of_its_own_keys(self):
+        keys = self._origins(self._context())
+        self.assertEqual(keys["design"], {"origin": "flow", "overridden": []})
+        self.assertEqual(keys["design_name"]["origin"], "environment")
+        self.assertEqual(keys["run_directory"]["origin"], "run")
+
+    def test_a_design_setup_value_overriding_the_template_lists_what_it_replaced(self):
+        template = self.root / "flowtool-templates" / "setup.yaml.template"
+        template.write_text(
+            template.read_text(encoding="utf-8") + "genus_set_db: {}\n", encoding="utf-8",
+        )
+        keys = self._origins(self._design_setup({"genus_set_db": {"syn_generic_effort": "high"}}))
+        self.assertEqual(keys["genus_set_db"], {"origin": "setup", "overridden": ["flow"]})
+
+    def test_every_rendered_key_has_an_origin(self):
+        inputs = prepare_genus_inputs(self._context(), self.root / "backend" / "cadence-genus")
+        rendered = yaml.safe_load(inputs.setup_yaml.read_text(encoding="utf-8"))
+        keys = self._origins(self._context())
+        self.assertEqual(set(rendered), set(keys))
+
+
+class LayoutSummaryHookTests(GenusFixtureTestCase):
+    """The opt-in layout summary runs after a successful stage only when
+    an environment enables it; otherwise nothing about the run changes."""
+
+    def _run(self, context, *, returncode: int = 0):
+        from wolf.backend.cadence_genus import GenusValidation, run_genus
+
+        with patch(
+            "wolf.backend.cadence_genus.validate_genus",
+            return_value=(GenusValidation("flowtool", True, "/opt/cadence/flowtool"),),
+        ), patch(
+            "wolf.backend.cadence_genus.subprocess.run", return_value=Mock(returncode=returncode),
+        ), patch("wolf.layout_summary.run_layout_summary", return_value="written") as hook:
+            status, run = run_genus(context, clean=True, from_stage="syn_generic", to_stage="syn_generic")
+        manifest = yaml.safe_load((run / "wolf.resolved.yaml").read_text(encoding="utf-8"))
+        return hook, manifest
+
+    def test_off_by_default_and_absent_from_the_manifest(self):
+        hook, manifest = self._run(self._context())
+        hook.assert_not_called()
+        self.assertNotIn("layout_summary", manifest["execution"])
+
+    def test_enabled_for_a_stage_it_runs_after_that_stage_and_is_recorded(self):
+        context = self._context(backend_overrides={"cadence-flowtool": {
+            **self.flowtool_overrides["cadence-flowtool"], "layout_summary": ["syn_generic"],
+        }})
+        hook, manifest = self._run(context)
+        hook.assert_called_once()
+        self.assertEqual(hook.call_args.args[1], "syn_generic")
+        self.assertEqual(manifest["execution"]["layout_summary"]["status"], "untested")
+
+    def test_a_failed_stage_is_never_summarized(self):
+        context = self._context(backend_overrides={"cadence-flowtool": {
+            **self.flowtool_overrides["cadence-flowtool"], "layout_summary": ["syn_generic"],
+        }})
+        hook, _manifest = self._run(context, returncode=1)
+        hook.assert_not_called()
+
+    def test_true_skips_synthesis_and_floorplan(self):
+        from wolf.layout_summary import layout_summary_stages, wants_stage
+
+        stages = layout_summary_stages(True)
+        self.assertFalse(wants_stage(stages, "syn_generic"))
+        self.assertFalse(wants_stage(stages, "floorplan"))
+        self.assertTrue(wants_stage(stages, "route"))
+        self.assertTrue(wants_stage(stages, "postroute_signoff_opt"))
+
+    def test_an_invalid_setting_is_rejected(self):
+        from wolf.layout_summary import layout_summary_stages
+
+        for value in ("yes", [], [""], 3):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                layout_summary_stages(value)
+        self.assertIsNone(layout_summary_stages(False))
+        self.assertIsNone(layout_summary_stages(None))
+
+
 if __name__ == "__main__":
     unittest.main()

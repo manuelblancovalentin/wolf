@@ -28,6 +28,7 @@ from types import SimpleNamespace
 from typing import Any, Optional
 
 from wolf import __version__
+from wolf.run_setup import setup_file
 from wolf.status import load_resolved_manifest, load_status
 
 SNAPSHOT_SCHEMA = "wolf.snapshot/v1"
@@ -68,13 +69,20 @@ _LIMITATIONS = {
         "stdout; null means this run has no flow.metrics yet, not that "
         "the companion failed."
     ),
+    "setup": (
+        "run.setup is a suggested companion file name (wolf.setup/v1, see "
+        "`wolf snapshot --setup`), not a path wolf itself wrote anywhere; "
+        "null means this run has no frozen setup YAML."
+    ),
     "step_log_and_invocation": (
-        "stages[].steps[].log and .invocation are stage-level, not "
-        "step-level -- Flowtool logs and retries a whole stage "
-        "invocation at a time, so every step within one stage shares "
-        "its stage's own log file (overwritten on retry, latest "
-        "attempt only) and the same invocation number (that stage's "
-        "own real retry count, from flow.status.d/)."
+        "stages[].steps[].invocation is stage-level, not step-level -- "
+        "Flowtool retries a whole stage at a time, so every step in a "
+        "stage shares that stage's attempt count (from flow.status.d/). "
+        "stages[].steps[].log is the tool log of the stage's latest "
+        "attempt (logs/<stage>.log, then logs/<stage>.log1, .log2, ... "
+        "for each retry), or a step's own sub-flow log when Flowtool "
+        "wrote one (logs/<stage>.<step>.*.log); earlier attempts' logs "
+        "stay on disk but are not listed."
     ),
 }
 
@@ -144,16 +152,10 @@ def _stage_steps(
     detail = stage_step_detail(run_directory, stage)
     timestamps = stage_step_timestamps(run_directory, stage)
     prefix = stage_path_prefix(run_directory, stage)
-    # Flowtool logs per stage invocation, not per step -- every step in
-    # a stage shares its one real log file (`flowtool.<stage>.log`,
-    # overwritten on retry, same "latest only" limitation flow.status
-    # itself already has). `invocation` mirrors that: the stage's own
-    # real retry count (`stage_attempt_counts`, counted from
-    # `flow.status.d/` file names), applied to every step in it -- never
-    # a fabricated per-step number no file on disk actually carries.
-    log_path = run_directory / f"flowtool.{stage}.log"
-    log_relpath = _relative_posix(log_path, run_directory) if log_path.is_file() else None
+    # `invocation` is the stage's own attempt count (flow.status.d/),
+    # shared by every step in it -- Flowtool retries whole stages.
     invocation = stage_attempt_counts(run_directory).get(stage)
+    stage_log = _stage_log(run_directory, stage, invocation)
     steps = []
     for name, status, _elapsed in detail:
         started, ended = timestamps.get(name, (None, None))
@@ -164,9 +166,33 @@ def _stage_steps(
             "name": name, "path": f"{prefix}.{name}" if prefix else None,
             "status": digest_stage_status(status),
             "started": _iso(started), "ended": _iso(ended),
-            "log": log_relpath, "invocation": invocation,
+            "log": _subflow_log(run_directory, stage, name) or stage_log,
+            "invocation": invocation,
         })
     return steps
+
+
+def _stage_log(run_directory: Path, stage: str, invocation: Optional[int]) -> Optional[str]:
+    """The latest attempt's log, relative to the run. Confirmed real
+    Flowtool naming: the first attempt writes `logs/<stage>.log`, the
+    Nth retry `logs/<stage>.log<N>` (and the wrapper log
+    `flowtool.<stage>.log<N>` likewise) -- the highest suffix is the
+    latest. Falls back to the wrapper log when the tool log is absent."""
+    suffix = str(invocation - 1) if invocation and invocation > 1 else ""
+    for candidate in (f"logs/{stage}.log{suffix}", f"flowtool.{stage}.log{suffix}"):
+        if (run_directory / candidate).is_file():
+            return candidate
+    return None
+
+
+def _subflow_log(run_directory: Path, stage: str, step: str) -> Optional[str]:
+    """A step that is itself a scheduled sub-flow gets its own log from
+    Flowtool (`logs/<stage>.<step>.<...>.log`)."""
+    logs = run_directory / "logs"
+    if not logs.is_dir():
+        return None
+    matches = sorted(logs.glob(f"{stage}.{step}.*.log"))
+    return f"logs/{matches[-1].name}" if matches else None
 
 
 def attribute_outputs_and_reports(
@@ -357,6 +383,11 @@ def build_snapshot(
             "stalled_stage": run_status.stalled_stage,
             "totals_as_of": totals_as_of,
             "qor": f"{run_directory.name}.qor.json" if qor_available else None,
+            "setup": (
+                f"{run_directory.name}.setup.json"
+                if identity.backend == "cadence-flowtool" and setup_file(run_directory, manifest)
+                else None
+            ),
         },
         "config": _config_section(manifest, environment_name),
         "inputs": _inputs_section(manifest),

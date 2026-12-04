@@ -181,5 +181,59 @@ class ExtractQorMetricsTests(unittest.TestCase):
         self.assertEqual(extract_qor_metrics(self.run_directory), [])
 
 
+class DesignNamesOptInTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="wolf-cadence-metrics-names-")
+        self.run_directory = Path(self.temporary.name)
+        _write_flow_metrics(self.run_directory, {
+            "metric_cfgs": [],
+            "snapshots": [{"name": "route", "metrics": [], "snapshots": [
+                {"name": "early", "metrics": [
+                    {"name": "design.area.hinst:blk_old", "value": "1.0"},
+                ]},
+                {"name": "report", "metrics": [
+                    {"name": "design.area.hinst:blk_a", "value": "10.0"},
+                    {"name": "design.instances.hinst:blk_a", "value": "7"},
+                    {"name": "design.area.hinst:blk_b", "value": "30.0"},
+                    {"name": "design.instances.hinst:blk_b", "value": "3"},
+                    {"name": "design.area.hinst:a/b/c/deep", "value": "99.0"},
+                    {"name": "design.density.hinst:blk_a", "value": "0.5"},
+                    {"name": "design.area.inst:leaf_cell", "value": "2.0"},
+                ]},
+            ]}],
+        })
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_off_by_default_no_hinst_record_at_all(self):
+        self.assertNotIn("hinst", json.dumps(extract_qor_metrics(self.run_directory)))
+
+    def test_on_a_non_area_hinst_metric_keeps_its_tag_but_leaf_instances_stay_out(self):
+        records = extract_qor_metrics(self.run_directory, with_design_names=True)
+        self.assertEqual([(record["name"], record["hinst"]) for record in records],
+                         [("design.density", "blk_a")])
+
+    def test_block_areas_come_from_the_last_reporting_step_largest_first(self):
+        from wolf.backend.cadence_metrics import extract_block_areas
+
+        route = extract_block_areas(self.run_directory)["route"]
+        self.assertEqual(route["rows"], [
+            {"name": "blk_b", "area": 30.0, "instances": 3},
+            {"name": "blk_a", "area": 10.0, "instances": 7},
+        ])
+        self.assertEqual(route["truncated"], 1)  # a/b/c/deep is four levels down
+
+    def test_block_rows_are_capped(self):
+        from unittest import mock
+
+        from wolf.backend import cadence_metrics
+
+        with mock.patch.object(cadence_metrics, "MAX_BLOCK_ROWS", 1):
+            route = cadence_metrics.extract_block_areas(self.run_directory)["route"]
+        self.assertEqual([row["name"] for row in route["rows"]], ["blk_b"])
+        self.assertEqual(route["truncated"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

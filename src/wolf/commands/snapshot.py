@@ -11,6 +11,7 @@ import json
 from wolf import ui
 from wolf.commands.common import resolve_environment_name
 from wolf.qor import build_qor_companion
+from wolf.run_setup import build_setup_document
 from wolf.snapshot import build_snapshot, render_human
 from wolf.status import select_run
 
@@ -33,12 +34,25 @@ def command_snapshot(args: argparse.Namespace) -> int:
     if resolved is None:
         return 0
     run, environment = resolved
+    if args.with_design_names and not args.qor:
+        raise ValueError("--with-design-names only applies to --qor")
+    if args.qor and args.setup:
+        raise ValueError("--qor and --setup print different documents; pass one")
     if args.qor:
-        companion = build_qor_companion(run, environment_name=environment)
+        companion = build_qor_companion(
+            run, environment_name=environment, with_design_names=args.with_design_names,
+        )
         if companion is None:
             ui.info(f"No flow.metrics yet for run {run}; nothing to report.")
             return 0
         print(json.dumps(companion, sort_keys=True, indent=2))
+        return 0
+    if args.setup:
+        document = build_setup_document(run)
+        if document is None:
+            ui.info(f"No frozen setup YAML in run {run}; nothing to report.")
+            return 0
+        print(json.dumps(document, sort_keys=True, indent=2))
         return 0
     snapshot = build_snapshot(run, environment_name=environment, skip_pending=args.skip_pending)
     if args.json:
@@ -62,5 +76,13 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument(
         "--qor", action="store_true",
         help="emit the wolf.qor/v1 QoR companion (every real metric flow.metrics carries) instead",
+    )
+    parser.add_argument(
+        "--with-design-names", action="store_true",
+        help="with --qor: also include block names, timing path end points, and hinst tags",
+    )
+    parser.add_argument(
+        "--setup", action="store_true",
+        help="emit the wolf.setup/v1 document (every variable the run passed to Flowtool) instead",
     )
     parser.set_defaults(handler=command_snapshot, ui_kind="run", ui_section="WOLF run snapshot")

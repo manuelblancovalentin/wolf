@@ -61,7 +61,7 @@ GENUS_REQUIRED_DEFINES = ("SYNTHESIS",)
 # overrides, active_views, cts, tieoffs, clock_routing, postsyn_netlists,
 # inject) moved to the design's own setup.<design_name>.yaml -- see
 # cadence_genus_setup.DESIGN_SETUP_ALLOWED_KEYS and _design_setup, below.
-_ALLOWED_CADENCE_FLOWTOOL_OVERRIDES = frozenset({"flowtool"})
+_ALLOWED_CADENCE_FLOWTOOL_OVERRIDES = frozenset({"flowtool", "layout_summary"})
 _ALLOWED_ACTIVE_VIEWS_KEYS = frozenset({"setup", "hold"})
 _ALLOWED_INJECT_PHASES = frozenset({"pre", "post"})
 _ALLOWED_CLOCK_ROUTING_TYPE_NAMES = frozenset({"top", "trunk", "leaf"})
@@ -1151,6 +1151,78 @@ def _render_setup_yaml(
         key: value for key, value in _design_setup(context).items() if value is not None
     })
     return yaml.safe_dump(document, sort_keys=False)
+
+
+# _catalog_document keys that come from the environment/design (wolf.yaml)
+# rather than the technology package, and the per-run paths
+# prepare_genus_inputs passes as `run_paths` -- shared with
+# wolf.run_setup, which uses them to infer origins for a run that predates
+# wolf.setup-origins.yaml.
+SETUP_ENVIRONMENT_KEYS = frozenset({
+    "design_name", "design_top", "power_nets", "ground_nets", "floorplan_def", "max_cpus_per_server",
+})
+SETUP_TECHNOLOGY_KEYS = frozenset({
+    "dont_use_cells", "technology_lefs", "cell_lefs", "tracks", "vths", "metal_stack",
+    "design_process_node", "gds_layermap", "library_sets", "init_physical_files", "std_cell_GDS_files",
+})
+SETUP_RUN_PATH_KEYS = frozenset({
+    "run_directory", "reports_dir", "outputs_dir", "handoff_dir", "sources_script",
+    "constraints_file", "technology_script", "mmmc_script", "overrides_script",
+})
+
+
+def _yaml_keys(text: str) -> set[str]:
+    try:
+        document = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return set()
+    return {str(key) for key in document} if isinstance(document, dict) else set()
+
+
+def _setup_yaml_origins(
+    setup_template: Path, context: ResolvedContext, tokens: Mapping[str, str],
+    run_paths: Optional[Mapping[str, str]] = None,
+) -> dict[str, dict[str, Any]]:
+    """{top-level key: {"origin", "overridden"}} for the setup.yaml
+    `_render_setup_yaml` writes, layer by layer in the same order it
+    merges them: the flow package's template ("flow"), the PDK fragment
+    ("technology"), `_catalog_document` ("environment" or "technology"),
+    `run_paths` ("run"), and the design's own setup.<design>.yaml
+    ("setup"). The merge replaces whole top-level values, so a nested key
+    always shares its top-level key's origin. A template or fragment that
+    does not parse on its own contributes no keys here (its keys then
+    show the next layer that sets them, or none)."""
+    technology = context.technology
+
+    def substituted(text: str) -> str:
+        for key, value in tokens.items():
+            text = text.replace("${" + key + "}", value)
+        generic = technology.generic if technology else {}
+        return _SETUP_YAML_TOKEN_RE.sub(
+            lambda match: str(generic[match.group(1)]) if match.group(1) in generic else match.group(0),
+            text,
+        )
+
+    layers: list[tuple[str, set[str]]] = [
+        ("flow", _yaml_keys(substituted(setup_template.read_text(encoding="utf-8")))),
+    ]
+    if technology and technology.setup_yaml_fragment:
+        fragment_lines = technology.setup_yaml_fragment.read_text(encoding="utf-8").splitlines(keepends=True)
+        layers.append(("technology", _yaml_keys(substituted("".join(fragment_lines[2:])))))
+    catalog = set(_catalog_document(context))
+    layers.append(("environment", catalog & SETUP_ENVIRONMENT_KEYS))
+    layers.append(("technology", catalog - SETUP_ENVIRONMENT_KEYS))
+    layers.append(("run", set(run_paths or {})))
+    layers.append(("setup", {
+        key for key, value in _design_setup(context).items() if value is not None
+    }))
+    origins: dict[str, dict[str, Any]] = {}
+    for origin, keys in layers:
+        for key in keys:
+            previous = origins.get(key)
+            overridden = [] if previous is None else [*previous["overridden"], previous["origin"]]
+            origins[key] = {"origin": origin, "overridden": overridden}
+    return origins
 
 
 def _snapshot_scripts(base_directory: Path, files: Mapping[str, str]) -> Path:
@@ -3364,6 +3436,14 @@ def prepare_genus_inputs(
         setup_yaml.write_text(
             _render_setup_yaml(setup_template, context, tokens, run_paths), encoding="utf-8",
         )
+        (destination / "wolf.setup-origins.yaml").write_text(
+            yaml.safe_dump({
+                "schema": "wolf.setup-origins/v1",
+                "setup_yaml": setup_yaml.name,
+                "keys": _setup_yaml_origins(setup_template, context, tokens, run_paths),
+            }, sort_keys=True),
+            encoding="utf-8",
+        )
         placeholders = {**placeholders, "WOLF_SETUP_YAML": str(setup_yaml)}
     else:
         setup_yaml = None
@@ -3613,6 +3693,8 @@ def run_genus(
     flowtool = validate_genus_or_raise(
         context, physical=_requires_physical_views(context, resolved_from_stage, resolved_to_stage),
     )
+    from wolf.layout_summary import layout_summary_stages, script_path, wants_stage
+    layout_stages = layout_summary_stages(_cadence_flowtool_overrides(context).get("layout_summary"))
     run_directory = allocate_genus_run(context, clean=clean)
     _update_latest_run_link(context, run_directory)
     inputs = prepare_genus_inputs(
@@ -3663,6 +3745,14 @@ def run_genus(
     resolved["workspace"] = {
         "root": str(context.workspace_root), "run_directory": str(run_directory),
     }
+    if layout_stages is not None:
+        # Recorded only when enabled, so a run without it keeps exactly
+        # the manifest it always had.
+        resolved["execution"]["layout_summary"] = {
+            "stages": sorted(layout_stages) or "all after floorplan",
+            "script_sha256": _digest([script_path()]),
+            "status": "untested",
+        }
     resolved_source = inputs.directory / "resolved.yaml"
     resolved_source.write_text(yaml.safe_dump(resolved, sort_keys=False), encoding="utf-8")
     from wolf.provenance import freeze_run_manifest
@@ -3694,12 +3784,16 @@ def run_genus(
             generated_files=generated_files,
         )
     returncode = 0
-    for command in commands:
+    for stage, command in zip(stages, commands):
         result = subprocess.run(command, cwd=inputs.directory, check=False)
         returncode = result.returncode
         _update_run_digest(context, run_directory, run_tag)  # stage end
         if returncode != 0:
             break  # Matches the legacy runner: stop the sequence at the first failing stage.
+        if layout_stages is not None and wants_stage(layout_stages, stage):
+            from wolf import ui
+            from wolf.layout_summary import run_layout_summary
+            ui.info(f"Layout summary for {stage} (opt-in, untested step): {run_layout_summary(run_directory, stage)}")
     _update_run_digest(context, run_directory, run_tag, ended=True)  # run end
     return returncode, run_directory
 

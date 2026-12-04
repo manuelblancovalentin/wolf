@@ -226,15 +226,17 @@ class BuildSnapshotTests(unittest.TestCase):
         self.assertTrue(all(step["log"] is None for step in postroute["steps"]))
         self.assertTrue(all(step["invocation"] is None for step in postroute["steps"]))
 
-    def test_a_steps_log_and_invocation_are_its_stages_own(self):
-        """Flowtool logs and retries a whole stage at a time -- every
-        step within syn_generic shares that one real log file and
-        retry count, not a fabricated per-step value."""
+    def test_a_steps_log_is_its_stages_latest_attempt_and_invocation_its_count(self):
+        """Flowtool retries a whole stage at a time and rotates its logs:
+        the first attempt writes logs/<stage>.log, the Nth retry
+        logs/<stage>.log<N>. Every step shares the latest one."""
         self._write_manifest()
         (self.run_directory / "wolf.stage-results").write_text(
             "syn_generic|complete|120.0\n", encoding="utf-8",
         )
-        (self.run_directory / "flowtool.syn_generic.log").write_text("ok\n", encoding="utf-8")
+        (self.run_directory / "logs").mkdir()
+        (self.run_directory / "logs" / "syn_generic.log").write_text("first\n", encoding="utf-8")
+        (self.run_directory / "logs" / "syn_generic.log1").write_text("retry\n", encoding="utf-8")
         (self.run_directory / "flow.status.d").mkdir()
         (self.run_directory / "flow.status.d" / "syn_generic").write_text("", encoding="utf-8")
         (self.run_directory / "flow.status.d" / "syn_generic_1").write_text("", encoding="utf-8")
@@ -242,8 +244,42 @@ class BuildSnapshotTests(unittest.TestCase):
         syn_generic = next(s for s in snapshot["stages"] if s["name"] == "syn_generic")
         self.assertTrue(len(syn_generic["steps"]) > 0)
         for step in syn_generic["steps"]:
-            self.assertEqual(step["log"], "flowtool.syn_generic.log")
+            self.assertEqual(step["log"], "logs/syn_generic.log1")
             self.assertEqual(step["invocation"], 2)
+
+    def test_a_first_attempt_without_a_tool_log_falls_back_to_the_wrapper_log(self):
+        self._write_manifest()
+        (self.run_directory / "wolf.stage-results").write_text(
+            "syn_generic|complete|120.0\n", encoding="utf-8",
+        )
+        (self.run_directory / "flowtool.syn_generic.log").write_text("ok\n", encoding="utf-8")
+        snapshot = build_snapshot(self.run_directory)
+        syn_generic = next(s for s in snapshot["stages"] if s["name"] == "syn_generic")
+        self.assertEqual({step["log"] for step in syn_generic["steps"]}, {"flowtool.syn_generic.log"})
+
+    def test_a_scheduled_subflow_step_points_at_its_own_log(self):
+        self._write_manifest()
+        (self.run_directory / "wolf.stage-results").write_text(
+            "syn_generic|complete|120.0\n", encoding="utf-8",
+        )
+        (self.run_directory / "logs").mkdir()
+        (self.run_directory / "logs" / "syn_generic.log").write_text("x\n", encoding="utf-8")
+        snapshot = build_snapshot(self.run_directory)
+        syn_generic = next(s for s in snapshot["stages"] if s["name"] == "syn_generic")
+        step = syn_generic["steps"][-1]["name"]
+        (self.run_directory / "logs" / f"syn_generic.{step}.inner.log").write_text("x\n", encoding="utf-8")
+        snapshot = build_snapshot(self.run_directory)
+        syn_generic = next(s for s in snapshot["stages"] if s["name"] == "syn_generic")
+        logs = {entry["name"]: entry["log"] for entry in syn_generic["steps"]}
+        self.assertEqual(logs[step], f"logs/syn_generic.{step}.inner.log")
+
+    def test_setup_pointer_follows_the_frozen_setup_yaml(self):
+        self._write_manifest()
+        self.assertIsNone(build_snapshot(self.run_directory)["run"]["setup"])
+        (self.run_directory / "setup.demo.yaml").write_text("design_name: demo\n", encoding="utf-8")
+        self.assertEqual(
+            build_snapshot(self.run_directory)["run"]["setup"], f"{self.run_directory.name}.setup.json",
+        )
 
     def test_skip_pending_drops_stages_with_no_evidence(self):
         self._write_manifest()
