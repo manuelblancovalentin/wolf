@@ -42,7 +42,8 @@ class FlowDescribeTests(unittest.TestCase):
             "            - block_start:\n"
             "            - cts_manage_skew_groups:\n"
             "            - long_step:\n"
-            "            - undocumented_step:\n",
+            "            - undocumented_step:\n"
+            "                enabled: \"tmr_design && !report_none\"\n",
             encoding="utf-8",
         )
         (self.content_path / "common_steps.tcl").write_text(
@@ -137,6 +138,13 @@ class FlowDescribeTests(unittest.TestCase):
             [step["name"] for step in prects["steps"]],
             ["block_start", "cts_manage_skew_groups", "long_step", "undocumented_step"],
         )
+
+    def test_a_feature_condition_is_shown_on_its_step(self):
+        self._install()
+        prects = next(stage for stage in build_flow_description("flow/fixture")["stages"] if stage["name"] == "prects")
+        steps = {step["name"]: step for step in prects["steps"]}
+        self.assertEqual(steps["undocumented_step"]["enabled"], "tmr_design && !report_none")
+        self.assertNotIn("enabled", steps["block_start"])
 
     def test_a_leaf_steps_real_tcl_body_is_extracted(self):
         self._install()

@@ -44,6 +44,17 @@ class RunStatus:
     failed_stage: str | None = None
     exit_code: int | None = None
     stalled_stage: str | None = None
+    # Wall-clock time from the first stage's start to the last recorded
+    # end (or to now while a stage runs), when the backend records
+    # stage start/end times; None otherwise.
+    wall_elapsed_seconds: float | None = None
+
+    @property
+    def stage_seconds(self) -> float:
+        """The sum of every stage's own elapsed time, the running stage
+        included. Not the run's wall-clock time: gaps between stages
+        are not counted."""
+        return sum(stage.elapsed_seconds or 0 for stage in self.stages)
 
     def as_dict(self) -> dict[str, Any]:
         run = {
@@ -51,9 +62,14 @@ class RunStatus:
             "environment": self.environment, "backend": self.backend,
             "status": self.state,
         }
-        elapsed = sum(stage.elapsed_seconds or 0 for stage in self.stages)
-        if elapsed:
-            run["elapsed_seconds"] = elapsed
+        if self.wall_elapsed_seconds is not None:
+            run["elapsed_seconds"] = self.wall_elapsed_seconds
+            run["elapsed_basis"] = "wall-clock"
+        elif self.stage_seconds:
+            run["elapsed_seconds"] = self.stage_seconds
+            run["elapsed_basis"] = "sum-of-stages"
+        if self.stage_seconds:
+            run["stage_seconds"] = self.stage_seconds
         if self.failed_stage:
             run["failed_stage"] = self.failed_stage
         if self.exit_code is not None:
@@ -158,6 +174,12 @@ def load_status(run_directory: Path, *, backend_hint: str | None = None) -> RunS
     stage_elapsed = metrics.pop("stage_elapsed_seconds", {})
     if not isinstance(stage_elapsed, dict):
         stage_elapsed = {}
+    # "stage_timestamps" is the same kind of internal convention: real
+    # {stage: (started, ended)} unix times, used for a running stage's
+    # own elapsed time and the run's wall-clock elapsed time.
+    stage_times = metrics.pop("stage_timestamps", {})
+    if not isinstance(stage_times, dict):
+        stage_times = {}
 
     def _stage_result(name: str) -> StageResult:
         if name in recorded:
@@ -175,6 +197,19 @@ def load_status(run_directory: Path, *, backend_hint: str | None = None) -> RunS
     stages = tuple(_stage_result(name) for name in expected)
     if not expected:
         stages = tuple(recorded.values())
+
+    import time
+
+    now = time.time()
+    # A running stage's elapsed time runs from its own start, never the
+    # run's.
+    stages = tuple(
+        StageResult(stage.name, stage.status, now - stage_times[stage.name][0], stage.exit_code)
+        if stage.status == "running" and stage.elapsed_seconds is None
+        and stage_times.get(stage.name) and stage_times[stage.name][0] is not None
+        else stage
+        for stage in stages
+    )
 
     # A stage recorded as "running" whose own tool process is no longer
     # working in this run directory (killed, OOM-killed, a crashed
@@ -211,7 +246,45 @@ def load_status(run_directory: Path, *, backend_hint: str | None = None) -> RunS
         state = "not started"
     failed = next((stage.name for stage in stages if stage.status == "failed"), None)
     stalled = next((stage.name for stage in stages if stage.status == "stalled"), None)
-    return RunStatus(run, environment, run.name, backend, state, stages, metrics, failed, stalled_stage=stalled)
+    return RunStatus(
+        run, environment, run.name, backend, state, stages, metrics, failed, stalled_stage=stalled,
+        wall_elapsed_seconds=_wall_elapsed(stage_times, stages, now),
+    )
+
+
+def _wall_elapsed(
+    stage_times: dict[str, Any], stages: Sequence[StageResult], now: float,
+) -> float | None:
+    """First stage start to the last recorded end, or to now while a
+    stage is running. None when no stage has a recorded start."""
+    starts: list[float] = []
+    marks: list[float] = []
+    for pair in stage_times.values():
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            continue
+        start, end = pair
+        if isinstance(start, (int, float)):
+            starts.append(float(start))
+            marks.append(float(start))
+        if isinstance(end, (int, float)):
+            marks.append(float(end))
+    if not starts:
+        return None
+    end = now if any(stage.status == "running" for stage in stages) else max(marks)
+    return max(end - min(starts), 0.0)
+
+
+def elapsed_fields(status: RunStatus) -> list[tuple[str, str]]:
+    """The run's elapsed-time header lines, labelled with what they
+    measure, for every human view (status, --watch, monitor)."""
+    fields: list[tuple[str, str]] = []
+    if status.wall_elapsed_seconds is not None:
+        fields.append(("Elapsed (wall clock)", _format_elapsed(status.wall_elapsed_seconds)))
+        if status.stage_seconds:
+            fields.append(("Stage time (sum)", _format_elapsed(status.stage_seconds)))
+    elif status.stage_seconds:
+        fields.append(("Elapsed (sum of stages)", _format_elapsed(status.stage_seconds)))
+    return fields
 
 
 def _format_elapsed(value: float | None) -> str:
@@ -367,9 +440,8 @@ def _build_renderable(status: RunStatus):
     kv("Run", status.run_name)
     kv("Backend", status.backend)
     kv("Status", status.state)
-    total_elapsed = sum(stage.elapsed_seconds or 0 for stage in status.stages)
-    if total_elapsed:
-        kv("Elapsed", _format_elapsed(total_elapsed))
+    for label, value in elapsed_fields(status):
+        kv(label, value)
     if status.failed_stage:
         kv("Failed stage", status.failed_stage)
         failed_result = next((stage for stage in status.stages if stage.name == status.failed_stage), None)
@@ -474,9 +546,8 @@ def render_live(
     kv("Run", status.run_name)
     kv("Backend", status.backend)
     kv("Status", status.state)
-    total_elapsed = sum(stage.elapsed_seconds or 0 for stage in status.stages)
-    if total_elapsed:
-        kv("Elapsed", _format_elapsed(total_elapsed))
+    for label, value in elapsed_fields(status):
+        kv(label, value)
     if status.failed_stage:
         kv("Failed stage", status.failed_stage)
     if status.stalled_stage:

@@ -116,6 +116,29 @@ _SYNTHESIS_STAGE_NETLIST_SUFFIX = {
 }
 
 
+_YAML_CACHE: dict[str, tuple[tuple[int, int], Any]] = {}
+
+
+def _load_yaml_cached(path: Path) -> Any:
+    """`yaml.safe_load` of a file, reused while the file is unchanged
+    (same modification time and size). The status views (`wolf
+    monitor` refreshes every 1.5 s) read the same frozen manifest and
+    flow YAML many times per refresh. Callers must not modify the
+    returned object. Raises OSError/yaml.YAMLError like a plain load."""
+    stat = path.stat()
+    stamp = (stat.st_mtime_ns, stat.st_size)
+    key = str(path)
+    cached = _YAML_CACHE.get(key)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    document = yaml.load(path.read_text(encoding="utf-8"), Loader=loader)
+    if len(_YAML_CACHE) > 64:
+        _YAML_CACHE.clear()
+    _YAML_CACHE[key] = (stamp, document)
+    return document
+
+
 def _context_stage_order(context: ResolvedContext) -> tuple["StageSpec", ...]:
     """The real, selectable -from/-to vocabulary for this context's own
     flow (bundled or a project's own) -- see `derive_stage_order`. The
@@ -186,7 +209,7 @@ def _run_flow_structure(
     (`_context_stage_order`)."""
     manifest_path = run_directory / "wolf.resolved.yaml"
     try:
-        manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+        manifest = _load_yaml_cached(manifest_path)
     except (OSError, yaml.YAMLError):
         return None
     if not isinstance(manifest, dict):
@@ -1366,6 +1389,360 @@ _FLOW_STATUS_RUNNING_STATES = frozenset({"starting", "running", "in_progress"})
 _FLOW_STATUS_FAILED_STATES = frozenset({"failed", "failure", "error"})
 
 
+def _flow_word(word: Optional[str]) -> str:
+    """`flow:prects` / `flow_step:report_start` -> the bare name."""
+    if not word:
+        return ""
+    return word.split(":", 1)[1] if ":" in word else word
+
+
+def _run_top_flow(run_directory: Path) -> Optional[str]:
+    structure = _run_flow_structure(run_directory)
+    return structure[1] if structure is not None else None
+
+
+def _flow_status_path(record: Mapping[str, str], top_flow: Optional[str]) -> Optional[str]:
+    """A flow.status record's step as a full canonical dotted path, the
+    same form wolf.step-status and `_expand_canonical_paths` use.
+
+    Two real cases need more than the record's own `steps_run.str`:
+
+    * A flow started by `schedule_flow` (a report flow, say) records
+      paths relative to itself (`report_start`,
+      `init_innovus.init_innovus_preconfig`) plus a `child_of` list
+      naming the flows it was scheduled from (`flow:flow_current
+      flow:implementation flow:prects flow:report_place_subflow`). Its
+      full path is those flows, then the scheduled flow's own name,
+      then the relative path.
+    * A YAML-native flow whose top flow is the synthetic
+      `flow_current` list records `implementation.prects.block_start`
+      under `flow flow:flow_current`; the top flow's name is prefixed
+      so it matches the run's own canonical paths. Only the run's own
+      top flow is prefixed this way, so a flow whose records already
+      start with it is left unchanged."""
+    steps_run = record.get("steps_run")
+    if not steps_run:
+        return None
+    inner = _tcl_dict(steps_run)
+    path = inner.get("str")
+    if not path:
+        return None
+    flow = _flow_word(record.get("flow") or inner.get("flow"))
+    child_of = inner.get("child_of") or record.get("child_of") or ""
+    parents = [_flow_word(word) for word in _tcl_list_elements(child_of)]
+    if parents:
+        return ".".join([*parents, flow, path] if flow else [*parents, path])
+    if flow and top_flow and flow == top_flow and not path.startswith(f"{flow}."):
+        return f"{flow}.{path}"
+    return path
+
+
+def _flow_status_records(path: Path) -> list[tuple[int, dict[str, str]]]:
+    """(line index, record) for every non-empty line of a flow.status-
+    format file, the one enclosing brace pair stripped."""
+    if not path.is_file():
+        return []
+    records: list[tuple[int, dict[str, str]]] = []
+    for index, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines()):
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("{") and line.endswith("}"):
+            line = line[1:-1]
+        records.append((index, _tcl_dict(line)))
+    return records
+
+
+def _record_time(record: Mapping[str, str]) -> Optional[float]:
+    try:
+        return float(record.get("time", ""))
+    except ValueError:
+        return None
+
+
+def genus_run_scheduled_flows(run_directory: Path) -> dict[str, dict[str, Any]]:
+    """Every flow a step started with `schedule_flow` (a report flow
+    run in its own tool session, say), keyed by its full canonical path
+    (`<scheduling flow path>.<scheduled flow>`, e.g.
+    `flow_current.implementation.prects.report_place_subflow.report_place`).
+
+    Each value is `{"flow", "state", "started"}`: `state` is "queued"
+    (a scheduling record says it was scheduled, nothing of its own
+    recorded yet), "running" (its own status file has records but no
+    end record), or "complete"/"failed" (its own `script run_flow` end
+    record). Sources, all written by Flowtool: the scheduling step's
+    `flow_schedule` field in flow.status, and the scheduled flow's own
+    status file `flow.status.d/<stage>.<subflow>.<flow>`, whose records
+    carry `child_of` (the flows it was scheduled from). The same report
+    flow is often reused by several stages; each scheduling is its own
+    entry, told apart by that context, never by the step path alone."""
+    top_flow = _run_top_flow(run_directory)
+    flows: dict[str, dict[str, Any]] = {}
+    for _, record in _flow_status_records(run_directory / "flow.status"):
+        schedule = record.get("flow_schedule")
+        if not schedule or schedule == "{}":
+            continue
+        step_path = _flow_status_path(record, top_flow)
+        if not step_path or "." not in step_path:
+            continue
+        parent = step_path.rsplit(".", 1)[0]
+        for item in _tcl_list_elements(schedule):
+            name = _flow_word(_tcl_dict(item).get("flow"))
+            if name:
+                flows.setdefault(f"{parent}.{name}", {
+                    "flow": name, "state": "queued", "started": _record_time(record),
+                })
+    status_directory = run_directory / "flow.status.d"
+    if status_directory.is_dir():
+        for path in sorted(status_directory.iterdir()):
+            if path.name.count(".") < 2 or not path.is_file():
+                continue
+            instance: Optional[str] = None
+            name = ""
+            first_time: Optional[float] = None
+            state = "running"
+            for _, record in _flow_status_records(path):
+                child_of = record.get("child_of") or _tcl_dict(record.get("steps_run", "")).get("child_of")
+                name = _flow_word(record.get("flow")) or name
+                if child_of and name and instance is None:
+                    parents = [_flow_word(word) for word in _tcl_list_elements(child_of)]
+                    if parents:
+                        instance = ".".join([*parents, name])
+                event_time = _record_time(record)
+                if event_time is not None and first_time is None:
+                    first_time = event_time
+                if record.get("script") == "run_flow":
+                    status = record.get("status", "").lower()
+                    if status in _FLOW_STATUS_SUCCESS_STATES:
+                        state = "complete"
+                    elif status in _FLOW_STATUS_FAILED_STATES:
+                        state = "failed"
+            if instance is None:
+                continue
+            entry = flows.setdefault(instance, {"flow": name, "state": state, "started": first_time})
+            entry["state"] = state
+            if entry.get("started") is None:
+                entry["started"] = first_time
+    return flows
+
+
+def _remap_scheduled_key(
+    key: str, event_time: float, scheduled: Mapping[str, Mapping[str, Any]],
+) -> str:
+    """A wolf.step-status key recorded inside a scheduled flow is
+    relative to that flow (`report_place.report_start`). Prefix it with
+    the scheduling context: the scheduled instance of that flow most
+    recently started at or before the event (the earliest one when none
+    has started yet). Any other key is returned unchanged."""
+    first = key.split(".", 1)[0]
+    candidates = [
+        (info.get("started"), path) for path, info in scheduled.items() if info.get("flow") == first
+    ]
+    if not candidates or "." not in key:
+        return key
+    timed = sorted((start, path) for start, path in candidates if start is not None)
+    chosen = None
+    for start, path in timed:
+        if start <= event_time:
+            chosen = path
+    if chosen is None:
+        chosen = timed[0][1] if timed else sorted(path for _, path in candidates)[0]
+    return f"{chosen}{key[len(first):]}"
+
+
+def _read_step_status(run_directory: Path) -> list[tuple[str, str, float, str]]:
+    """(step name, lowercase status word, unix time, key) for every
+    readable wolf.step-status line, in file order. `key` is the line's
+    canonical path when it has one (the bare step name otherwise), with
+    a scheduled flow's relative paths placed under the step that
+    scheduled it (see `_remap_scheduled_key`)."""
+    events_file = run_directory / "wolf.step-status"
+    if not events_file.is_file():
+        return []
+    lines: list[tuple[str, str, float, str]] = []
+    scheduled: Optional[dict[str, dict[str, Any]]] = None
+    for line in events_file.read_text(encoding="utf-8", errors="replace").splitlines():
+        parts = line.split("|")
+        if len(parts) < 3:
+            continue
+        name, status = parts[0], parts[1].lower()
+        try:
+            event_time = float(parts[2])
+        except ValueError:
+            continue
+        key = parts[3] if len(parts) > 3 and parts[3] else name
+        if "." in key:
+            if scheduled is None:
+                scheduled = genus_run_scheduled_flows(run_directory)
+            if scheduled:
+                key = _remap_scheduled_key(key, event_time, scheduled)
+        lines.append((name, status, event_time, key))
+    return lines
+
+
+def run_disabled_members(run_directory: Path) -> set[tuple[Optional[str], str]]:
+    """The flow members this run's own frozen flow YAML leaves out
+    through a false `enabled:` feature condition (see
+    `wolf.backend.flow_features`). Empty for a Tcl-declared flow, whose
+    `get_feature` conditions are not evaluated."""
+    from wolf.backend.flow_features import disabled_flow_members
+
+    manifest_path = run_directory / "wolf.resolved.yaml"
+    try:
+        manifest = _load_yaml_cached(manifest_path)
+        flow_yaml = manifest.get("flow_yaml") if isinstance(manifest, dict) else None
+        document = _load_yaml_cached(Path(flow_yaml)) if flow_yaml else None
+    except (OSError, yaml.YAMLError):
+        return set()
+    return disabled_flow_members(document) if isinstance(document, dict) else set()
+
+
+def _expand_enabled_paths(
+    prefix: str, name: str, membership: Mapping[str, tuple[str, ...]],
+    disabled: set[tuple[Optional[str], str]], out: list[str],
+) -> None:
+    """`_expand_canonical_paths`, leaving out members the run's feature
+    conditions disable."""
+    if name not in membership:
+        out.append(f"{prefix}.{name}")
+        return
+    nested_prefix = f"{prefix}.{name}"
+    for member in membership[name]:
+        if (name, member) in disabled or (None, member) in disabled:
+            continue
+        _expand_enabled_paths(nested_prefix, member, membership, disabled, out)
+
+
+def _effective_leaf_paths(
+    prefix: str, name: str, membership: Mapping[str, tuple[str, ...]],
+    disabled: set[tuple[Optional[str], str]], observed: Mapping[str, Any],
+    scheduled: Mapping[str, Mapping[str, Any]], *, include_queued: bool = True,
+) -> tuple[list[str], dict[str, str]]:
+    """The leaf paths `name` (under `prefix`) really has in this run,
+    and extra states for scheduled flows that have no step records of
+    their own yet.
+
+    Starts from the static flow tree, without feature-disabled members.
+    A static leaf that has recorded descendants in this run (a subflow
+    the flow YAML lists without steps, whose real members come from Tcl
+    or from a scheduled flow) is replaced by those recorded paths. A
+    scheduled flow under it that is still running or failed counts as
+    one more leaf in that state; one only queued counts as running
+    unless `include_queued` is false (a later stage already started)."""
+    static: list[str] = []
+    _expand_enabled_paths(prefix, name, membership, disabled, static)
+    leaves: list[str] = []
+    extra: dict[str, str] = {}
+    for path in static:
+        children = [candidate for candidate in observed if candidate.startswith(f"{path}.")]
+        leaves.extend(children or [path])
+        for instance, info in scheduled.items():
+            if instance != path and not instance.startswith(f"{path}."):
+                continue
+            state = info.get("state")
+            if state == "failed":
+                extra[instance] = "failed"
+            elif state == "running" or (state == "queued" and include_queued):
+                extra[instance] = "running"
+            else:
+                continue
+            leaves.append(instance)
+    return list(dict.fromkeys(leaves)), extra
+
+
+class _RunEvidence(NamedTuple):
+    """Everything the stage/step views read about one run, read once."""
+    specs: tuple["StageSpec", ...]
+    membership: dict[str, tuple[str, ...]]
+    states: dict[str, str]
+    events: dict[str, tuple[str, float]]
+    times: dict[str, tuple[float, Optional[float]]]
+    observed: dict[str, None]
+    scheduled: dict[str, dict[str, Any]]
+    disabled: set[tuple[Optional[str], str]]
+
+
+def _run_evidence(run_directory: Path) -> Optional[_RunEvidence]:
+    structure = _run_flow_structure(run_directory)
+    if structure is None:
+        return None
+    flow_root, top_flow, membership, flags = structure
+    _, states = genus_run_status(run_directory)
+    events = genus_run_step_events(run_directory)
+    status_times = genus_run_status_timestamps(run_directory)
+    times = {**status_times, **genus_run_step_timestamps(run_directory)}
+    observed = dict.fromkeys([*states, *events, *times])
+    return _RunEvidence(
+        specs=tuple(derive_stage_order(flow_root, top_flow, membership, flags)),
+        membership=membership, states=states, events=events, times=times, observed=observed,
+        scheduled=genus_run_scheduled_flows(run_directory),
+        disabled=run_disabled_members(run_directory),
+    )
+
+
+def _stages_followed_by_evidence(evidence: _RunEvidence) -> set[str]:
+    """Stage names some later stage (in flow order) has records for."""
+    has_evidence = [
+        any(path.startswith(f"{spec.path}.") for path in evidence.observed) for spec in evidence.specs
+    ]
+    return {
+        spec.name for index, spec in enumerate(evidence.specs) if any(has_evidence[index + 1:])
+    }
+
+
+def _stage_effective_leaves(
+    evidence: _RunEvidence, spec: "StageSpec", *, include_queued: bool,
+) -> tuple[list[str], dict[str, str]]:
+    parent = spec.path.rsplit(".", 1)[0] if "." in spec.path else spec.path
+    return _effective_leaf_paths(
+        parent, spec.name, evidence.membership, evidence.disabled, evidence.observed,
+        evidence.scheduled, include_queued=include_queued,
+    )
+
+
+def _known_states(
+    evidence: _RunEvidence, leaves: list[str], extra: Mapping[str, str],
+) -> dict[str, str]:
+    """Each leaf's current state: flow.status (with the live overlay
+    genus_run_status applies), else wolf.step-status, plus the states of
+    scheduled flows without step records of their own."""
+    known: dict[str, str] = {}
+    for path in leaves:
+        if path in evidence.states:
+            known[path] = evidence.states[path]
+        elif path in evidence.events:
+            known[path] = evidence.events[path][0]
+    known.update(extra)
+    return known
+
+
+def _span(
+    evidence: _RunEvidence, leaves: list[str], extra: Mapping[str, str],
+) -> Optional[tuple[Optional[float], Optional[float]]]:
+    """(earliest start, latest end) over `leaves`; end is None while any
+    started leaf (or a scheduled flow in `extra` still running) is
+    unfinished. None when nothing has started."""
+    starts: list[float] = []
+    ends: list[float] = []
+    unfinished = any(state == "running" for state in extra.values())
+    for path in leaves:
+        pair = evidence.times.get(path)
+        if pair is None:
+            bare = path.rsplit(".", 1)[-1]
+            pair = evidence.times.get(bare)
+        if pair is None:
+            continue
+        start, end = pair
+        starts.append(start)
+        if end is None:
+            unfinished = True
+        else:
+            ends.append(end)
+    if not starts:
+        return None
+    return min(starts), (max(ends) if ends and not unfinished else None)
+
+
 def genus_run_status(run_directory: Path) -> tuple[str, dict[str, str]]:
     """Read Flowtool's own real per-run execution record directly --
     `<run_directory>/flow.status`, confirmed real and already present on
@@ -1423,6 +1800,7 @@ def genus_run_status(run_directory: Path) -> tuple[str, dict[str, str]]:
     if not status_file.is_file():
         return "", {}
     raw = status_file.read_text(encoding="utf-8", errors="replace")
+    top_flow = _run_top_flow(run_directory)
     states: dict[str, str] = {}
     last_update_index: dict[str, int] = {}
     last_invocation: Optional[tuple[int, Optional[str], Optional[str]]] = None
@@ -1445,8 +1823,7 @@ def genus_run_status(run_directory: Path) -> tuple[str, dict[str, str]]:
             if from_stage or to_stage:
                 last_invocation = (index, from_stage, to_stage)
             continue  # An invocation-boundary marker, not a step event.
-        steps_run = record.get("steps_run")
-        path = _tcl_dict(steps_run).get("str") if steps_run else None
+        path = _flow_status_path(record, top_flow)
         status = record.get("status", "").lower()
         if not path or not status:
             continue
@@ -1578,20 +1955,8 @@ def genus_run_step_events(run_directory: Path) -> dict[str, tuple[str, float]]:
     same as genus_run_status. Degrades to {} rather than raising on a
     missing file -- e.g. before any step has executed yet this
     invocation."""
-    events_file = run_directory / "wolf.step-status"
-    if not events_file.is_file():
-        return {}
     events: dict[str, tuple[str, float]] = {}
-    for line in events_file.read_text(encoding="utf-8", errors="replace").splitlines():
-        parts = line.split("|")
-        if len(parts) < 3:
-            continue
-        name, status = parts[0], parts[1].lower()
-        try:
-            event_time = float(parts[2])
-        except ValueError:
-            continue
-        key = parts[3] if len(parts) > 3 and parts[3] else name
+    for _name, status, event_time, key in _read_step_status(run_directory):
         if status in _FLOW_STATUS_FAILED_STATES:
             events[key] = ("failed", event_time)
         elif status in _FLOW_STATUS_SUCCESS_STATES:
@@ -1601,27 +1966,33 @@ def genus_run_step_events(run_directory: Path) -> dict[str, tuple[str, float]]:
     return events
 
 
-def genus_run_active_elapsed(run_directory: Path) -> Optional[float]:
-    """How long the current flowtool invocation has actually been
-    running, in seconds -- wolf.step-status is truncated fresh per
-    invocation (see genus_run_step_events' own docstring), so its own
-    earliest logged timestamp marks when this invocation's first real
-    step started. Independent of flow.metrics' own total_real_seconds,
-    which (like flow.status) is confirmed not promptly updated during a
-    manually-typed run_flow either. Returns None when nothing has
-    started yet this invocation (a missing or empty wolf.step-status)."""
-    events_file = run_directory / "wolf.step-status"
-    if not events_file.is_file():
-        return None
-    timestamps: list[float] = []
-    for line in events_file.read_text(encoding="utf-8", errors="replace").splitlines():
-        parts = line.split("|")
-        if len(parts) < 3:
-            continue
-        try:
-            timestamps.append(float(parts[2]))
-        except ValueError:
-            continue
+def genus_run_active_elapsed(
+    run_directory: Path,
+    stage_times: Optional[Mapping[str, tuple[Optional[float], Optional[float]]]] = None,
+) -> Optional[float]:
+    """How long the running stage has been running, in seconds: now
+    minus the start of the most recently started stage that has not
+    finished (see genus_run_stage_timestamps). Independent of
+    flow.metrics' own total_real_seconds, which (like flow.status) is
+    confirmed not promptly updated during a manually-typed run_flow.
+
+    A single `wolf run` covers several stages and wolf.step-status is
+    only truncated once per `wolf run`, so the file's earliest
+    timestamp is the run's start, not the stage's -- used only as a
+    fallback for a run with no resolvable stage structure. Returns None
+    when nothing has started (a missing or empty wolf.step-status)."""
+    unfinished = [
+        start for start, end in (
+            stage_times if stage_times is not None else genus_run_stage_timestamps(run_directory)
+        ).values()
+        if start is not None and end is None
+    ]
+    if unfinished:
+        # The running stage's own start, never the run's: a single
+        # `wolf run` covers several stages, and wolf.step-status keeps
+        # every one of them.
+        return time.time() - max(unfinished)
+    timestamps = [event_time for _, _, event_time, _ in _read_step_status(run_directory)]
     return time.time() - min(timestamps) if timestamps else None
 
 
@@ -1641,21 +2012,9 @@ def genus_run_step_elapsed(run_directory: Path) -> dict[str, float]:
     an older-format line). A key with no `starting` record seen (a run
     continuing from a checkpoint older than this file, say) is simply
     left out rather than guessed."""
-    events_file = run_directory / "wolf.step-status"
-    if not events_file.is_file():
-        return {}
     start_times: dict[str, float] = {}
     latest: dict[str, tuple[str, float]] = {}
-    for line in events_file.read_text(encoding="utf-8", errors="replace").splitlines():
-        parts = line.split("|")
-        if len(parts) < 3:
-            continue
-        name, status = parts[0], parts[1].lower()
-        try:
-            event_time = float(parts[2])
-        except ValueError:
-            continue
-        key = parts[3] if len(parts) > 3 and parts[3] else name
+    for _name, status, event_time, key in _read_step_status(run_directory):
         if status in _FLOW_STATUS_RUNNING_STATES:
             start_times[key] = event_time
             latest[key] = ("running", event_time)
@@ -1679,21 +2038,9 @@ def genus_run_step_timestamps(run_directory: Path) -> dict[str, tuple[float, Opt
     a derived duration -- for `wolf.snapshot`'s own per-step
     started/ended fields. Returns {key: (start, end)}; `end` is `None`
     for a step genus_run_step_elapsed would report as still running."""
-    events_file = run_directory / "wolf.step-status"
-    if not events_file.is_file():
-        return {}
     start_times: dict[str, float] = {}
     latest: dict[str, tuple[str, float]] = {}
-    for line in events_file.read_text(encoding="utf-8", errors="replace").splitlines():
-        parts = line.split("|")
-        if len(parts) < 3:
-            continue
-        name, status = parts[0], parts[1].lower()
-        try:
-            event_time = float(parts[2])
-        except ValueError:
-            continue
-        key = parts[3] if len(parts) > 3 and parts[3] else name
+    for _name, status, event_time, key in _read_step_status(run_directory):
         if status in _FLOW_STATUS_RUNNING_STATES:
             start_times[key] = event_time
             latest[key] = ("running", event_time)
@@ -1727,6 +2074,7 @@ def genus_run_status_elapsed(run_directory: Path) -> dict[str, float]:
     status_file = run_directory / "flow.status"
     if not status_file.is_file():
         return {}
+    top_flow = _run_top_flow(run_directory)
     start_times: dict[str, float] = {}
     latest: dict[str, tuple[str, float]] = {}
     for line in status_file.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -1738,8 +2086,7 @@ def genus_run_status_elapsed(run_directory: Path) -> dict[str, float]:
         record = _tcl_dict(line)
         if record.get("script") == "flowtool":
             continue
-        steps_run = record.get("steps_run")
-        path = _tcl_dict(steps_run).get("str") if steps_run else None
+        path = _flow_status_path(record, top_flow)
         status = record.get("status", "").lower()
         time_field = record.get("time")
         if not path or not status or time_field is None:
@@ -1773,6 +2120,7 @@ def genus_run_status_timestamps(run_directory: Path) -> dict[str, tuple[float, O
     status_file = run_directory / "flow.status"
     if not status_file.is_file():
         return {}
+    top_flow = _run_top_flow(run_directory)
     start_times: dict[str, float] = {}
     latest: dict[str, tuple[str, float]] = {}
     for line in status_file.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -1784,8 +2132,7 @@ def genus_run_status_timestamps(run_directory: Path) -> dict[str, tuple[float, O
         record = _tcl_dict(line)
         if record.get("script") == "flowtool":
             continue
-        steps_run = record.get("steps_run")
-        path = _tcl_dict(steps_run).get("str") if steps_run else None
+        path = _flow_status_path(record, top_flow)
         status = record.get("status", "").lower()
         time_field = record.get("time")
         if not path or not status or time_field is None:
@@ -1813,55 +2160,26 @@ def genus_run_status_timestamps(run_directory: Path) -> dict[str, tuple[float, O
 def genus_run_stage_timestamps(run_directory: Path) -> dict[str, tuple[Optional[float], Optional[float]]]:
     """Per-stage real (started, ended) unix timestamps -- the earliest
     start and latest end across the stage's own real leaf steps (this
-    run's own frozen flow snapshot, the same membership expansion
-    stage_step_detail uses), preferring wolf.step-status over
-    flow.status for a leaf path both sources have a record for.
+    run's own frozen flow snapshot, without members its feature
+    conditions disable, plus steps of flows the stage scheduled, such as
+    its report flow), preferring wolf.step-status over flow.status for a
+    leaf path both sources have a record for.
 
     `ended` is `None` while any leaf that has started hasn't finished
-    yet (the stage is still running); `started` is `None` only when a
-    stage has no evidence at all and is simply left out of the
+    yet, or a flow the stage scheduled is still running (the stage is
+    still running); a stage with no evidence at all is left out of the
     returned dict, matching load_status's own absence-means-no-
     evidence-yet convention."""
-    structure = _run_flow_structure(run_directory)
-    if structure is None:
+    evidence = _run_evidence(run_directory)
+    if evidence is None:
         return {}
-    flow_root, top_flow, membership, flags = structure
-    step_times = genus_run_step_timestamps(run_directory)
-    status_times = genus_run_status_timestamps(run_directory)
-
-    def _lookup(path: str) -> Optional[tuple[float, Optional[float]]]:
-        pair = step_times.get(path) or status_times.get(path)
-        if pair is not None:
-            return pair
-        bare = path.rsplit(".", 1)[-1]
-        return step_times.get(bare) or status_times.get(bare)
-
+    followed = _stages_followed_by_evidence(evidence)
     result: dict[str, tuple[Optional[float], Optional[float]]] = {}
-    for spec in derive_stage_order(flow_root, top_flow, membership, flags):
-        leaf_paths: list[str] = []
-        for member in membership.get(spec.name, ()):
-            _expand_canonical_paths(spec.path, member, membership, leaf_paths)
-        starts: list[float] = []
-        ends: list[float] = []
-        any_started = False
-        any_unfinished = False
-        for path in leaf_paths:
-            pair = _lookup(path)
-            if pair is None:
-                continue
-            any_started = True
-            start, end = pair
-            starts.append(start)
-            if end is None:
-                any_unfinished = True
-            else:
-                ends.append(end)
-        if not any_started:
-            continue
-        result[spec.name] = (
-            min(starts) if starts else None,
-            max(ends) if ends and not any_unfinished else None,
-        )
+    for spec in evidence.specs:
+        leaves, extra = _stage_effective_leaves(evidence, spec, include_queued=spec.name not in followed)
+        span = _span(evidence, leaves, extra)
+        if span is not None:
+            result[spec.name] = span
     return result
 
 
@@ -2518,7 +2836,7 @@ def flow_current_name(flow_template: Path) -> str:
     template that doesn't otherwise follow this convention."""
     text = flow_template.read_text(encoding="utf-8")
     try:
-        document = yaml.safe_load(text)
+        document = _load_yaml_cached(flow_template)
     except yaml.YAMLError:
         document = None
     if isinstance(document, dict):
@@ -2628,7 +2946,7 @@ def _flow_structure_from(
     project flow is recognized the same way in both."""
     top_flow = flow_current_name(flow_yaml)
     try:
-        document = yaml.safe_load(flow_yaml.read_text(encoding="utf-8"))
+        document = _load_yaml_cached(flow_yaml)
     except (OSError, yaml.YAMLError):
         document = None
     if isinstance(document, dict) and isinstance(document.get("flows"), dict):
@@ -2908,14 +3226,39 @@ def rollup_stage_states(
     """
     rolled = dict(states)
     run_prefixes, run_membership = _run_stage_canonical_path_prefixes(run_directory)
+    evidence = _run_evidence(run_directory) if run_directory is not None and run_prefixes else None
+    specs = {spec.name: spec for spec in evidence.specs} if evidence is not None else {}
+    followed = _stages_followed_by_evidence(evidence) if evidence is not None else set()
+    # Stages whose rollup says "running" only because some planned leaf
+    # never reported anything (nothing is running or failed).
+    unaccounted: set[str] = set()
     for stage in stages:
         if stage in rolled:
             continue
-        canonical_paths = _canonical_paths_for_stage(stage, run_prefixes, run_membership)
-        known = {path: states[path] for path in canonical_paths if path in states}
-        if known:
-            rolled[stage] = _rollup_one_state(known, len(canonical_paths))
-            continue
+        if evidence is not None and stage in specs:
+            spec = specs[stage]
+            leaves, extra = _stage_effective_leaves(evidence, spec, include_queued=stage not in followed)
+            known = {path: states[path] for path in leaves if path in states}
+            for path, state in _known_states(evidence, leaves, extra).items():
+                known.setdefault(path, state)
+            parent_flow = spec.path.rsplit(".", 2)[-2] if spec.path.count(".") >= 1 else None
+            if not known and (
+                not leaves or (parent_flow, stage) in evidence.disabled or (None, stage) in evidence.disabled
+            ):
+                # Left out by the run's own feature conditions.
+                rolled[stage] = "skipped"
+                continue
+            if known:
+                rolled[stage] = _rollup_one_state(known, len(leaves))
+                if rolled[stage] == "running" and not {"running", "failed"} & set(known.values()):
+                    unaccounted.add(stage)
+                continue
+        else:
+            canonical_paths = _canonical_paths_for_stage(stage, run_prefixes, run_membership)
+            known = {path: states[path] for path in canonical_paths if path in states}
+            if known:
+                rolled[stage] = _rollup_one_state(known, len(canonical_paths))
+                continue
         tolerant = {path: value for path, value in states.items() if stage in path.split(".")}
         if not tolerant:
             continue
@@ -2925,10 +3268,16 @@ def rollup_stage_states(
     has_later_evidence = False
     for stage in reversed(stages):
         state = rolled.get(stage)
-        if state in ("complete", "running", "failed", "stalled"):
-            has_later_evidence = True
+        if stage in unaccounted and has_later_evidence:
+            # Every step that reported has finished, a later stage has
+            # started, and nothing is running: the steps that never
+            # reported were left out (a Tcl `get_feature` condition WOLF
+            # does not evaluate), not still to come.
+            rolled[stage] = "complete"
         elif has_later_evidence and state in (None, "pending"):
             rolled[stage] = "skipped"
+        if rolled.get(stage) in ("complete", "running", "failed", "stalled"):
+            has_later_evidence = True
     return rolled
 
 
@@ -2972,37 +3321,83 @@ def stage_step_detail(
     never gets one either, since there is no single real "start" for
     an aggregate."""
     run_directory = Path(run_directory)
-    # The run's own frozen flow snapshot always wins when it declares
-    # this stage at all -- never the bundled tree just because the
-    # stage's name happens to collide with one of STAGE_ORDER's own
-    # (confirmed real bug: a project flow reusing a bundled name like
-    # "floorplan" has its own real path prefix and its own real
-    # members; using the bundled ones silently showed the wrong step
-    # tree with every state stuck at "pending", see
-    # _canonical_paths_for_stage's own docstring for the same mistake
-    # in status rollup).
-    structure = _run_flow_structure(run_directory)
+    evidence = _run_evidence(run_directory)
     spec = None
-    run_membership: dict[str, tuple[str, ...]] = {}
-    if structure is not None:
-        flow_root, top_flow, run_membership, run_flags = structure
-        spec = next(
-            (
-                s for s in derive_stage_order(flow_root, top_flow, run_membership, run_flags)
-                if s.name == stage
-            ),
-            None,
+    if evidence is not None:
+        spec = next((candidate for candidate in evidence.specs if candidate.name == stage), None)
+    if spec is None:
+        return _bundled_stage_step_detail(run_directory, stage, membership)
+    if membership is None:
+        membership = evidence.membership
+    prefix = spec.path
+    followed = _stages_followed_by_evidence(evidence)
+    include_queued = stage not in followed
+    stage_state = rollup_stage_states(
+        evidence.states, tuple(candidate.name for candidate in evidence.specs),
+        run_directory=run_directory,
+    ).get(stage)
+    live_elapsed = genus_run_step_elapsed(run_directory)
+    flow_status_elapsed = genus_run_status_elapsed(run_directory)
+    now = time.time()
+    detail: list[tuple[str, str, Optional[float]]] = []
+    for member in membership.get(stage, ()):
+        if (stage, member) in evidence.disabled or (None, member) in evidence.disabled:
+            detail.append((member, "skipped", None))
+            continue
+        leaves, extra = _effective_leaf_paths(
+            prefix, member, membership, evidence.disabled, evidence.observed, evidence.scheduled,
+            include_queued=include_queued,
         )
-    if spec is not None:
-        prefix = spec.path
-        if membership is None:
-            membership = run_membership
-    elif stage in STAGE_ORDER:
-        prefix = f"block.{_STAGE_TOPLEVEL_FLOW[stage]}.{stage}"
-        if membership is None:
-            membership = flow_membership()
-    else:
+        known = _known_states(evidence, leaves, extra)
+        for path in leaves:
+            live_event = evidence.events.get(path) or evidence.events.get(path.rsplit(".", 1)[-1])
+            if live_event is not None and path not in extra:
+                known[path] = live_event[0]
+        state = _rollup_one_state(known, len(leaves)) if leaves else "skipped"
+        state = _settle_step_state(state, known, stage_state)
+        member_elapsed: Optional[float] = None
+        member_path = f"{prefix}.{member}"
+        if leaves == [member_path]:
+            # A direct leaf step. Not `a or b` -- a real 0.0-second
+            # duration is falsy.
+            member_elapsed = live_elapsed.get(member_path)
+            if member_elapsed is None:
+                member_elapsed = live_elapsed.get(member)
+            if member_elapsed is None:
+                member_elapsed = flow_status_elapsed.get(member_path)
+        else:
+            span = _span(evidence, leaves, extra)
+            if span is not None and span[0] is not None:
+                end = span[1] if span[1] is not None else (now if state == "running" else None)
+                if end is not None:
+                    member_elapsed = end - span[0]
+        detail.append((member, state, member_elapsed))
+    return tuple(detail)
+
+
+def _settle_step_state(state: str, known: Mapping[str, str], stage_state: Optional[str]) -> str:
+    """No step stays "running" inside a stage that has ended. In a
+    complete stage, a step whose reported leaves all finished is
+    complete (its unreported leaves were left out of this run); one with
+    a leaf still marked running, or any step in a failed stage, is
+    "unknown" -- its last record never got an end."""
+    if state != "running" or stage_state not in ("complete", "failed"):
+        return state
+    if stage_state == "complete" and known and all(value == "complete" for value in known.values()):
+        return "complete"
+    return "unknown"
+
+
+def _bundled_stage_step_detail(
+    run_directory: Path, stage: str, membership: Optional[dict[str, tuple[str, ...]]],
+) -> tuple[tuple[str, str, Optional[float]], ...]:
+    """stage_step_detail for a run with no frozen flow snapshot: WOLF's
+    bundled flow tree, as before."""
+    if stage not in STAGE_ORDER:
         return ()
+    prefix = f"block.{_STAGE_TOPLEVEL_FLOW[stage]}.{stage}"
+    if membership is None:
+        membership = flow_membership()
     _, states = genus_run_status(run_directory)
     events = genus_run_step_events(run_directory)
     live_elapsed = genus_run_step_elapsed(run_directory)
@@ -3019,9 +3414,6 @@ def stage_step_detail(
             if live_event is not None:
                 known[path] = live_event[0]
             if bare_name == member:
-                # Not `a or b or c` -- a real 0.0-second duration is
-                # falsy and would otherwise be mistaken for "missing"
-                # and silently overridden by a less specific fallback.
                 member_elapsed = live_elapsed.get(path)
                 if member_elapsed is None:
                     member_elapsed = live_elapsed.get(bare_name)
@@ -3029,6 +3421,33 @@ def stage_step_detail(
                     member_elapsed = flow_status_elapsed.get(path)
         detail.append((member, _rollup_one_state(known, len(leaf_paths)), member_elapsed))
     return tuple(detail)
+
+
+def stage_scheduled_flows(run_directory: Path, stage: str) -> list[dict[str, Any]]:
+    """The flows `stage` started with `schedule_flow` (its report flow,
+    say), in start order: `{"flow", "path", "state", "started",
+    "ended"}`. `state` is "queued", "running", "complete" or "failed"
+    (see genus_run_scheduled_flows); `started`/`ended` are the unix
+    times of the scheduled flow's own first and last recorded step
+    (`ended` None until it finishes)."""
+    evidence = _run_evidence(Path(run_directory))
+    if evidence is None:
+        return []
+    spec = next((candidate for candidate in evidence.specs if candidate.name == stage), None)
+    if spec is None:
+        return []
+    flows: list[dict[str, Any]] = []
+    for path, info in evidence.scheduled.items():
+        if not path.startswith(f"{spec.path}."):
+            continue
+        children = [candidate for candidate in evidence.observed if candidate.startswith(f"{path}.")]
+        extra = {path: "running"} if info.get("state") in ("running", "queued") else {}
+        span = _span(evidence, children, extra)
+        flows.append({
+            "flow": info.get("flow"), "path": path, "state": info.get("state"),
+            "started": span[0] if span else None, "ended": span[1] if span else None,
+        })
+    return sorted(flows, key=lambda entry: (entry["started"] is None, entry["started"] or 0))
 
 
 def stage_path_prefix(run_directory: Path, stage: str) -> Optional[str]:
@@ -3070,28 +3489,32 @@ def stage_step_timestamps(
     stage_step_detail's own state column uses, applied to time
     instead)."""
     run_directory = Path(run_directory)
-    structure = _run_flow_structure(run_directory)
+    evidence = _run_evidence(run_directory)
     spec = None
-    run_membership: dict[str, tuple[str, ...]] = {}
-    if structure is not None:
-        flow_root, top_flow, run_membership, run_flags = structure
-        spec = next(
-            (
-                s for s in derive_stage_order(flow_root, top_flow, run_membership, run_flags)
-                if s.name == stage
-            ),
-            None,
-        )
+    if evidence is not None:
+        spec = next((candidate for candidate in evidence.specs if candidate.name == stage), None)
     if spec is not None:
         prefix = spec.path
         if membership is None:
-            membership = run_membership
-    elif stage in STAGE_ORDER:
-        prefix = f"block.{_STAGE_TOPLEVEL_FLOW[stage]}.{stage}"
-        if membership is None:
-            membership = flow_membership()
-    else:
+            membership = evidence.membership
+        followed = _stages_followed_by_evidence(evidence)
+        result: dict[str, tuple[Optional[float], Optional[float]]] = {}
+        for member in membership.get(stage, ()):
+            if (stage, member) in evidence.disabled or (None, member) in evidence.disabled:
+                continue
+            leaves, extra = _effective_leaf_paths(
+                prefix, member, membership, evidence.disabled, evidence.observed, evidence.scheduled,
+                include_queued=stage not in followed,
+            )
+            span = _span(evidence, leaves, extra)
+            if span is not None:
+                result[member] = span
+        return result
+    if stage not in STAGE_ORDER:
         return {}
+    prefix = f"block.{_STAGE_TOPLEVEL_FLOW[stage]}.{stage}"
+    if membership is None:
+        membership = flow_membership()
     step_times = genus_run_step_timestamps(run_directory)
     status_times = genus_run_status_timestamps(run_directory)
 
@@ -3102,7 +3525,7 @@ def stage_step_timestamps(
         bare = path.rsplit(".", 1)[-1]
         return step_times.get(bare) or status_times.get(bare)
 
-    result: dict[str, tuple[Optional[float], Optional[float]]] = {}
+    result = {}
     for member in membership.get(stage, ()):
         leaf_paths: list[str] = []
         _expand_canonical_paths(prefix, member, membership, leaf_paths)

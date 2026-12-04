@@ -34,6 +34,8 @@ from typing import Any, Optional
 
 import yaml
 
+from wolf.backend.flow_features import member_conditions
+
 # A `/`-joined chain of two or more identifier-like segments, each at
 # least 3 characters -- matches a real hierarchical instance/pin path
 # (`Periphery/Clk_manager/Clksync_dA_reg/CP`) while not matching short
@@ -95,11 +97,16 @@ def _load_step_bodies(content_path: Path, document: Any, flow_yaml: Path) -> dic
 
 def _describe_member(
     member: str, path: str, membership: dict[str, tuple[str, ...]], step_bodies: dict[str, str],
+    conditions: Optional[dict[tuple[Optional[str], str], str]] = None, parent: Optional[str] = None,
 ) -> dict[str, Any]:
     entry: dict[str, Any] = {"id": path, "name": member, "description": None}
+    conditions = conditions or {}
+    condition = conditions.get((parent, member)) or conditions.get((None, member))
+    if condition is not None:
+        entry["enabled"] = condition
     if member in membership:
         entry["steps"] = [
-            _describe_member(child, f"{path}.{child}", membership, step_bodies)
+            _describe_member(child, f"{path}.{child}", membership, step_bodies, conditions, member)
             for child in membership[member]
         ]
         return entry
@@ -150,17 +157,20 @@ def build_flow_description(package_id: str) -> dict[str, Any]:
     except (OSError, yaml.YAMLError):
         document = None
     step_bodies = _load_step_bodies(content_path, document, flow_yaml)
+    conditions = member_conditions(document) if isinstance(document, dict) else {}
 
-    stages = [
-        {
-            "name": spec.name, "path": spec.path,
-            "steps": [
-                _describe_member(member, f"{spec.path}.{member}", membership, step_bodies)
-                for member in membership.get(spec.name, ())
-            ],
-        }
-        for spec in stage_specs
-    ]
+    stages = []
+    for spec in stage_specs:
+        stage: dict[str, Any] = {"name": spec.name, "path": spec.path}
+        parent = spec.path.rsplit(".", 2)[-2] if "." in spec.path else None
+        condition = conditions.get((parent, spec.name)) or conditions.get((None, spec.name))
+        if condition is not None:
+            stage["enabled"] = condition
+        stage["steps"] = [
+            _describe_member(member, f"{spec.path}.{member}", membership, step_bodies, conditions, spec.name)
+            for member in membership.get(spec.name, ())
+        ]
+        stages.append(stage)
 
     return {
         "schema": FLOW_DESCRIBE_SCHEMA,

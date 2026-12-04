@@ -164,12 +164,38 @@ def _stage_steps(
             # vocabulary as stages[].status, not stage_step_detail's
             # own internal complete/running/pending/failed words.
             "name": name, "path": f"{prefix}.{name}" if prefix else None,
-            "status": digest_stage_status(status),
+            # "unknown": a step left without an end record in a stage
+            # that has ended (see cadence_genus._settle_step_state).
+            "status": "unknown" if status == "unknown" else digest_stage_status(status),
             "started": _iso(started), "ended": _iso(ended),
             "log": _subflow_log(run_directory, stage, name) or stage_log,
             "invocation": invocation,
         })
     return steps
+
+
+_SCHEDULED_STATE = {"queued": "pending", "running": "running", "complete": "succeeded", "failed": "failed"}
+
+
+def _scheduled_flows(run_directory: Path, backend: str, stage: str) -> list[dict[str, Any]]:
+    """`stages[].scheduled_flows[]`: flows the stage started with
+    Flowtool's `schedule_flow` (report flows, typically), each with its
+    own time span, so the time a stage spends on them is visible apart
+    from the stage's own `elapsed_seconds`."""
+    if backend != "cadence-flowtool":
+        return []
+    from wolf.backend.cadence_genus import stage_scheduled_flows
+
+    flows = []
+    for entry in stage_scheduled_flows(run_directory, stage):
+        started, ended = entry["started"], entry["ended"]
+        flows.append({
+            "flow": entry["flow"], "path": entry["path"],
+            "status": _SCHEDULED_STATE.get(entry["state"], "pending"),
+            "started": _iso(started), "ended": _iso(ended),
+            "elapsed_seconds": (ended - started) if started is not None and ended is not None else None,
+        })
+    return flows
 
 
 def _stage_log(run_directory: Path, stage: str, invocation: Optional[int]) -> Optional[str]:
@@ -359,6 +385,7 @@ def build_snapshot(
             **attribution.get(name, {"outputs": [], "reports": []}),
             "started": _iso(started), "ended": _iso(ended),
             "steps": steps,
+            "scheduled_flows": _scheduled_flows(run_directory, identity.backend, name),
             "metrics": headline_metrics.get(name, []),
         })
 

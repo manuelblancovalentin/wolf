@@ -25,7 +25,7 @@ from textual.widgets.tree import TreeNode
 
 from wolf.backend import get_backend
 from wolf.status import (
-    RunStatus, _format_elapsed, _STATE_MARKERS, _STATE_STYLES, load_status,
+    RunStatus, _format_elapsed, _STATE_MARKERS, _STATE_STYLES, elapsed_fields, load_status,
 )
 from wolf.ui import WOLF_HEADER, _banner_text
 
@@ -167,9 +167,7 @@ class MonitorApp(App[None]):
             kv("Backend", status.backend),
             kv("Status", status.state),
         ]
-        total_elapsed = sum(stage.elapsed_seconds or 0 for stage in status.stages)
-        if total_elapsed:
-            lines.append(kv("Elapsed", _format_elapsed(total_elapsed)))
+        lines.extend(kv(label, value) for label, value in elapsed_fields(status))
         if status.failed_stage:
             lines.append(kv("Failed stage", status.failed_stage))
         if status.stalled_stage:

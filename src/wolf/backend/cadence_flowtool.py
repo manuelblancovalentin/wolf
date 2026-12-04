@@ -9,6 +9,7 @@ from typing import Mapping, Optional, Sequence
 from wolf.backend.base import Backend, ValidationItem
 from wolf.backend.cadence_genus import (
     STAGE_ORDER, GenusInputs, _run_stage_order, genus_run_active_elapsed, genus_run_metrics,
+    genus_run_stage_timestamps,
     genus_run_qor, genus_run_status, prepare_genus_inputs, rollup_stage_states, run_genus,
     stage_step_detail, validate_genus,
 )
@@ -75,7 +76,11 @@ class CadenceFlowtoolBackend(Backend):
         confirmed not promptly updated during a manually-typed
         run_flow."""
         metrics = genus_run_metrics(Path(run_directory))
-        active_elapsed = genus_run_active_elapsed(Path(run_directory))
+        stage_times = genus_run_stage_timestamps(Path(run_directory))
+        if stage_times:
+            # Internal convention, popped by load_status (see there).
+            metrics["stage_timestamps"] = stage_times
+        active_elapsed = genus_run_active_elapsed(Path(run_directory), stage_times=stage_times)
         if active_elapsed is not None:
             metrics["cadence.active_stage_elapsed_seconds"] = active_elapsed
         qor = genus_run_qor(Path(run_directory))
