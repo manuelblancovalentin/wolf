@@ -62,6 +62,7 @@ where = ["src"]
   "flows/cadence-genus/setup.template.yaml",
   "flows/cadence-genus/create_fplan.template.tcl",
 ]
+"share/wolf/flows/layout-summary" = ["flows/layout-summary/layout_summary.tcl"]
 "share/wolf/shell" = ["shell/wolf.bash", "shell/wolf.zsh"]
 "share/wolf/registry/rtl" = ["registry/rtl/ibex.yaml", "registry/rtl/aes.yaml", "registry/rtl/ibex-fabulous-mvp.yaml"]
 "share/wolf/registry/pdk" = ["registry/pdk/asap7.yaml"]
