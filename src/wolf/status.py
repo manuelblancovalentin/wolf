@@ -201,11 +201,12 @@ def load_status(run_directory: Path, *, backend_hint: str | None = None) -> RunS
     import time
 
     now = time.time()
-    # A running stage's elapsed time runs from its own start, never the
-    # run's.
+    # A running stage's elapsed time runs from its own start (its latest
+    # attempt's, for a rerun stage), never the run's -- and never a
+    # metric the tool wrote for an earlier attempt.
     stages = tuple(
         StageResult(stage.name, stage.status, now - stage_times[stage.name][0], stage.exit_code)
-        if stage.status == "running" and stage.elapsed_seconds is None
+        if stage.status == "running" and stage.name not in recorded
         and stage_times.get(stage.name) and stage_times[stage.name][0] is not None
         else stage
         for stage in stages

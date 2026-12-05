@@ -1460,6 +1460,169 @@ def _record_time(record: Mapping[str, str]) -> Optional[float]:
         return None
 
 
+def stage_attempt_files(run_directory: Path, stage_names: Optional[set[str]] = None) -> dict[str, list[Path]]:
+    """{stage: its per-attempt status files in `flow.status.d/`, first
+    attempt first}. Flowtool writes a stage's records to
+    `flow.status.d/<stage>` while it runs (and copies them into
+    `flow.status` only when the stage finishes); each rerun of the
+    stage in the same run directory gets a file of its own,
+    `<stage>_1`, `<stage>_2`, ... `stage_names` defaults to the run's
+    own stage vocabulary."""
+    directory = run_directory / "flow.status.d"
+    if not directory.is_dir():
+        return {}
+    if stage_names is None:
+        stage_names = {spec.name for spec in _run_stage_order(run_directory)}
+    found: dict[str, list[tuple[int, Path]]] = {}
+    try:
+        entries = [entry for entry in directory.iterdir() if entry.is_file()]
+    except OSError:
+        return {}
+    for entry in entries:
+        if entry.name in stage_names:
+            found.setdefault(entry.name, []).append((0, entry))
+            continue
+        base, separator, number = entry.name.rpartition("_")
+        if separator and number.isdigit() and base in stage_names:
+            found.setdefault(base, []).append((int(number), entry))
+    return {stage: [path for _, path in sorted(items)] for stage, items in found.items()}
+
+
+class _StatusStream(NamedTuple):
+    """Every Flowtool status record that describes this run's current
+    state, oldest first.
+
+    `records`: `flow.status` in file order (invocation markers
+    included), then the records that so far exist only in a per-stage
+    `flow.status.d/` file -- the running stage's, or those of an attempt
+    that was killed before Flowtool could copy them -- in time order.
+
+    `attempts`: {stage: (attempt number, attempt start)} for a stage
+    Flowtool ran more than once in this run directory. Records of the
+    stage from before its latest attempt started are left out of
+    `records` and kept in `superseded`: a rerun stage reports its own
+    attempt, while every other stage keeps its history."""
+    records: list[dict[str, str]]
+    attempts: dict[str, tuple[int, Optional[float]]]
+    superseded: list[dict[str, str]]
+
+
+_STREAM_CACHE: dict[str, tuple[tuple, _StatusStream]] = {}
+
+
+def _file_signature(path: Path) -> tuple:
+    try:
+        stat = path.stat()
+    except OSError:
+        return (path.name, None)
+    return (path.name, stat.st_mtime_ns, stat.st_size)
+
+
+def _raw_step_status_times(run_directory: Path) -> list[tuple[str, float]]:
+    """(key, time) of every wolf.step-status line, unremapped."""
+    try:
+        text = (run_directory / "wolf.step-status").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    result: list[tuple[str, float]] = []
+    for line in text.splitlines():
+        parts = line.split("|")
+        if len(parts) < 3:
+            continue
+        try:
+            event_time = float(parts[2])
+        except ValueError:
+            continue
+        result.append((parts[3] if len(parts) > 3 and parts[3] else parts[0], event_time))
+    return result
+
+
+def _status_stream(run_directory: Path) -> _StatusStream:
+    status_file = run_directory / "flow.status"
+    directory = run_directory / "flow.status.d"
+    try:
+        extra_files = sorted(entry for entry in directory.iterdir() if entry.is_file()) if directory.is_dir() else []
+    except OSError:
+        extra_files = []
+    signature = (
+        _file_signature(status_file), _file_signature(run_directory / "wolf.step-status"),
+        _file_signature(run_directory / "wolf.resolved.yaml"),
+        tuple(_file_signature(path) for path in extra_files),
+    )
+    cache_key = str(run_directory)
+    cached = _STREAM_CACHE.get(cache_key)
+    if cached is not None and cached[0] == signature:
+        return cached[1]
+
+    top_flow = _run_top_flow(run_directory)
+    specs = _run_stage_order(run_directory)
+    stage_paths = {spec.name: spec.path for spec in specs}
+
+    def key_of(record: Mapping[str, str]) -> tuple:
+        return (record.get("time"), record.get("status", "").lower(), _flow_status_path(record, top_flow))
+
+    main = [record for _, record in _flow_status_records(status_file)]
+    seen = {key_of(record) for record in main if record.get("script") != "flowtool"}
+    pending: list[tuple[float, int, dict[str, str]]] = []
+    order = 0
+    for path in extra_files:
+        for _, record in _flow_status_records(path):
+            if record.get("script") == "flowtool":
+                continue
+            key = key_of(record)
+            if key in seen:
+                continue
+            seen.add(key)
+            event_time = _record_time(record)
+            pending.append((event_time if event_time is not None else float("inf"), order, record))
+            order += 1
+    records = main + [record for _, _, record in sorted(pending, key=lambda item: (item[0], item[1]))]
+
+    attempts: dict[str, tuple[int, Optional[float]]] = {}
+    step_times = _raw_step_status_times(run_directory)
+    for stage, files in stage_attempt_files(run_directory, set(stage_paths)).items():
+        if len(files) < 2:
+            continue
+        latest = files[-1]
+        latest_records = [record for _, record in _flow_status_records(latest)]
+        prefix = f"{stage_paths[stage]}."
+        candidates = [
+            event_time for event_time in (_record_time(record) for record in latest_records)
+            if event_time is not None
+        ]
+        candidates += [event_time for key, event_time in step_times if key.startswith(prefix)]
+        if not latest_records:
+            try:
+                candidates.append(latest.stat().st_mtime)
+            except OSError:
+                pass
+        attempts[stage] = (len(files), min(candidates) if candidates else None)
+
+    superseded: list[dict[str, str]] = []
+    if attempts:
+        kept: list[dict[str, str]] = []
+        for record in records:
+            path = _flow_status_path(record, top_flow) if record.get("script") != "flowtool" else None
+            event_time = _record_time(record)
+            stale = False
+            if path and event_time is not None:
+                for stage, (_, start) in attempts.items():
+                    if start is not None and event_time < start and path.startswith(f"{stage_paths[stage]}."):
+                        stale = True
+                        break
+            (superseded if stale else kept).append(record)
+        records = kept
+    stream = _StatusStream(records, attempts, superseded)
+    _STREAM_CACHE[cache_key] = (signature, stream)
+    return stream
+
+
+def stage_attempts(run_directory: Path) -> dict[str, tuple[int, Optional[float]]]:
+    """{stage: (attempt number, unix time the attempt started)} for
+    every stage Flowtool ran more than once in this run directory."""
+    return dict(_status_stream(run_directory).attempts)
+
+
 def genus_run_scheduled_flows(run_directory: Path) -> dict[str, dict[str, Any]]:
     """Every flow a step started with `schedule_flow` (a report flow
     run in its own tool session, say), keyed by its full canonical path
@@ -1478,7 +1641,7 @@ def genus_run_scheduled_flows(run_directory: Path) -> dict[str, dict[str, Any]]:
     entry, told apart by that context, never by the step path alone."""
     top_flow = _run_top_flow(run_directory)
     flows: dict[str, dict[str, Any]] = {}
-    for _, record in _flow_status_records(run_directory / "flow.status"):
+    for record in _status_stream(run_directory).records:
         schedule = record.get("flow_schedule")
         if not schedule or schedule == "{}":
             continue
@@ -1804,16 +1967,10 @@ def genus_run_status(run_directory: Path) -> tuple[str, dict[str, str]]:
     states: dict[str, str] = {}
     last_update_index: dict[str, int] = {}
     last_invocation: Optional[tuple[int, Optional[str], Optional[str]]] = None
-    for index, line in enumerate(raw.splitlines()):
-        line = line.strip()
-        if not line:
-            continue
-        # Each real line is itself one outer {...}-wrapped Tcl list (the
-        # whole record), not a bare key/value sequence -- strip that one
-        # enclosing layer before parsing its own key/value pairs.
-        if line.startswith("{") and line.endswith("}"):
-            line = line[1:-1]
-        record = _tcl_dict(line)
+    # flow.status plus the records still only in flow.status.d/ (the
+    # running stage's, or a killed attempt's), without a rerun stage's
+    # earlier attempts -- see _status_stream.
+    for index, record in enumerate(_status_stream(run_directory).records):
         if record.get("script") == "flowtool":
             arguments = _tcl_list_elements(record.get("arguments", ""))
             from_stage = (
@@ -2077,13 +2234,7 @@ def genus_run_status_elapsed(run_directory: Path) -> dict[str, float]:
     top_flow = _run_top_flow(run_directory)
     start_times: dict[str, float] = {}
     latest: dict[str, tuple[str, float]] = {}
-    for line in status_file.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        if line.startswith("{") and line.endswith("}"):
-            line = line[1:-1]
-        record = _tcl_dict(line)
+    for record in _status_stream(run_directory).records:
         if record.get("script") == "flowtool":
             continue
         path = _flow_status_path(record, top_flow)
@@ -2123,13 +2274,7 @@ def genus_run_status_timestamps(run_directory: Path) -> dict[str, tuple[float, O
     top_flow = _run_top_flow(run_directory)
     start_times: dict[str, float] = {}
     latest: dict[str, tuple[str, float]] = {}
-    for line in status_file.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        if line.startswith("{") and line.endswith("}"):
-            line = line[1:-1]
-        record = _tcl_dict(line)
+    for record in _status_stream(run_directory).records:
         if record.get("script") == "flowtool":
             continue
         path = _flow_status_path(record, top_flow)
@@ -2174,12 +2319,27 @@ def genus_run_stage_timestamps(run_directory: Path) -> dict[str, tuple[Optional[
     if evidence is None:
         return {}
     followed = _stages_followed_by_evidence(evidence)
+    rolled = rollup_stage_states(
+        evidence.states, tuple(spec.name for spec in evidence.specs),
+        run_directory=run_directory, evidence=evidence,
+    )
     result: dict[str, tuple[Optional[float], Optional[float]]] = {}
     for spec in evidence.specs:
         leaves, extra = _stage_effective_leaves(evidence, spec, include_queued=spec.name not in followed)
+        # Records under the stage that are not planned steps (a
+        # session's own pre-steps) still mark when it started.
+        leaf_set = set(leaves)
+        leaves = leaves + [
+            path for path in evidence.observed
+            if path.startswith(f"{spec.path}.") and path not in leaf_set
+            and not any(path.startswith(f"{leaf}.") for leaf in leaf_set)
+        ]
         span = _span(evidence, leaves, extra)
-        if span is not None:
-            result[spec.name] = span
+        if span is None:
+            continue
+        if rolled.get(spec.name) == "running":
+            span = (span[0], None)
+        result[spec.name] = span
     return result
 
 
@@ -3173,6 +3333,7 @@ def _rollup_one_state_tolerant(known: dict[str, str]) -> str:
 def rollup_stage_states(
     states: dict[str, str], stages: tuple[str, ...] = STAGE_ORDER,
     *, inferred: Optional[set[str]] = None, run_directory: Optional[Path] = None,
+    evidence: Optional["_RunEvidence"] = None,
 ) -> dict[str, str]:
     """Fill in a state for every name in `stages` from the real,
     canonical-path-keyed detail `genus_run_status` reads out of
@@ -3226,7 +3387,8 @@ def rollup_stage_states(
     """
     rolled = dict(states)
     run_prefixes, run_membership = _run_stage_canonical_path_prefixes(run_directory)
-    evidence = _run_evidence(run_directory) if run_directory is not None and run_prefixes else None
+    if evidence is None and run_directory is not None and run_prefixes:
+        evidence = _run_evidence(run_directory)
     specs = {spec.name: spec for spec in evidence.specs} if evidence is not None else {}
     followed = _stages_followed_by_evidence(evidence) if evidence is not None else set()
     # Stages whose rollup says "running" only because some planned leaf
@@ -3252,6 +3414,26 @@ def rollup_stage_states(
                 rolled[stage] = _rollup_one_state(known, len(leaves))
                 if rolled[stage] == "running" and not {"running", "failed"} & set(known.values()):
                     unaccounted.add(stage)
+                continue
+            under = {
+                path: state
+                for path, state in {
+                    **{key: event[0] for key, event in evidence.events.items()}, **states,
+                }.items()
+                if path.startswith(f"{spec.path}.")
+            }
+            if under:
+                # Records under the stage, but none for its own planned
+                # steps: Flowtool's own pre-steps of a session (loading
+                # the starting database: activate_views, init_mcpu, ...)
+                # have run. The stage has started; it is complete only
+                # once a later stage has started too.
+                rolled[stage] = _rollup_one_state_tolerant(under)
+                if rolled[stage] == "complete":
+                    rolled[stage] = "running"
+                    unaccounted.add(stage)
+                if inferred is not None:
+                    inferred.add(stage)
                 continue
         else:
             canonical_paths = _canonical_paths_for_stage(stage, run_prefixes, run_membership)

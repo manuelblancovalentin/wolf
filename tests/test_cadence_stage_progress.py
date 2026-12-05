@@ -273,6 +273,100 @@ class RunningScheduledFlowTests(StageProgressFixture):
         self.assertIsNone(genus_run_stage_timestamps(self.run)["prects"][1])
 
 
+class RerunStageTests(StageProgressFixture):
+    """cts was killed mid-stage (its records only ever reached
+    flow.status.d/cts), then rerun in the same run directory: a new
+    invocation marker, an empty flow.status.d/cts_1, and a fresh
+    wolf.step-status holding only the new session's pre-steps."""
+
+    def setUp(self):
+        super().setUp()
+        status = (self.run / "flow.status").read_text(encoding="utf-8").splitlines(keepends=True)
+        main = [line for line in status if "implementation.cts" not in line]
+        main.append("{script flowtool status invoked arguments {-from cts -to cts}}\n")
+        (self.run / "flow.status").write_text("".join(main), encoding="utf-8")
+        status_d = self.run / "flow.status.d"
+        (status_d / "cts").write_text("".join([
+            _main_record("starting", self.cts_start, "implementation.cts.block_start"),
+            _main_record("success", self.cts_start + 1, "implementation.cts.block_start"),
+            _main_record("starting", self.cts_start + 10, "implementation.cts.init_design_requirements.set_ocv"),
+            _main_record("success", self.cts_start + 40, "implementation.cts.init_design_requirements.set_ocv"),
+            _main_record("starting", self.cts_start + 50, "implementation.cts.add_clock_tree"),
+        ]), encoding="utf-8")
+        (status_d / "cts_1").write_text("", encoding="utf-8")
+        self.rerun_start = time.time() - 300
+        (self.run / "wolf.step-status").write_text("".join(
+            f"{name}|{state}|{self.rerun_start + offset}|{CTS}.{name}\n"
+            for name, state, offset in (
+                ("activate_views", "starting", 0), ("activate_views", "success", 1),
+                ("init_mcpu", "starting", 2), ("init_mcpu", "success", 3),
+            )
+        ), encoding="utf-8")
+
+    def status(self):
+        from unittest import mock
+
+        from wolf.status import load_status
+        with mock.patch("wolf.process_watch.run_is_alive", return_value=True):
+            return load_status(self.run)
+
+    def test_a_rerun_stage_runs_from_its_own_attempt_start(self):
+        status = self.status()
+        stages = {stage.name: stage for stage in status.stages}
+        self.assertEqual(stages["cts"].status, "running")
+        self.assertAlmostEqual(stages["cts"].elapsed_seconds, 300, delta=30)
+        self.assertEqual(stages["prects"].status, "complete")
+        self.assertEqual(status.state, "partial/incomplete")
+        self.assertAlmostEqual(status.wall_elapsed_seconds, 20 * 3600, delta=30)
+
+    def test_the_rerun_is_numbered_and_the_old_attempt_is_not_reported_as_current(self):
+        from wolf.backend.cadence_genus import stage_attempts
+        attempt, started = stage_attempts(self.run)["cts"]
+        self.assertEqual(attempt, 2)
+        self.assertLessEqual(started, self.rerun_start)
+        detail = self.detail("cts")
+        self.assertEqual(detail["add_clock_tree"][0], "pending")
+        self.assertEqual(detail["block_start"][0], "pending")
+
+    def test_earlier_stages_keep_their_history(self):
+        detail = self.detail("prects")
+        self.assertEqual(detail["run_place_opt"][0], "complete")
+        self.assertIsNotNone(detail["run_place_opt"][1])
+
+    def test_the_new_attempts_own_records_are_read_from_its_status_file(self):
+        (self.run / "flow.status.d" / "cts_1").write_text("".join([
+            _main_record("starting", self.rerun_start + 10, "implementation.cts.block_start"),
+            _main_record("success", self.rerun_start + 11, "implementation.cts.block_start"),
+            _main_record("starting", self.rerun_start + 20, "implementation.cts.init_design_requirements.set_ocv"),
+        ]), encoding="utf-8")
+        detail = self.detail("cts")
+        self.assertEqual(detail["block_start"][0], "complete")
+        self.assertEqual(detail["init_design_requirements"][0], "running")
+        self.assertEqual(detail["add_clock_tree"][0], "pending")
+
+
+class RunningStageInStatusDirectoryTests(StageProgressFixture):
+    """Flowtool keeps a running stage's records in flow.status.d/<stage>
+    and copies them into flow.status only when the stage ends."""
+
+    def setUp(self):
+        super().setUp()
+        status = (self.run / "flow.status").read_text(encoding="utf-8").splitlines(keepends=True)
+        cts = [line for line in status if "implementation.cts" in line]
+        (self.run / "flow.status").write_text(
+            "".join(line for line in status if line not in cts), encoding="utf-8",
+        )
+        (self.run / "flow.status.d" / "cts").write_text("".join(cts), encoding="utf-8")
+        (self.run / "wolf.step-status").write_text("", encoding="utf-8")
+
+    def test_the_running_stage_is_read_from_its_status_file(self):
+        from wolf.backend.cadence_genus import genus_run_stage_timestamps
+        self.assertEqual(self.detail("cts")["block_start"][0], "complete")
+        started, ended = genus_run_stage_timestamps(self.run)["cts"]
+        self.assertAlmostEqual(started, self.cts_start, delta=1)
+        self.assertIsNone(ended)
+
+
 class SettledStepStateTests(unittest.TestCase):
     def test_no_step_stays_running_in_an_ended_stage(self):
         from wolf.backend.cadence_genus import _settle_step_state
