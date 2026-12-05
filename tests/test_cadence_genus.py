@@ -3998,7 +3998,7 @@ class CadenceFlowtoolBackendStatusTests(unittest.TestCase):
         with patch(
             "wolf.backend.cadence_genus.validate_genus",
             return_value=(GenusValidation("flowtool", True, "/opt/cadence/flowtool"),),
-        ), patch("wolf.backend.cadence_genus.subprocess.run", return_value=Mock(returncode=0)):
+        ), patch("wolf.process_watch.subprocess.Popen", return_value=Mock(returncode=0, pid=4242)):
             status, run = run_genus(
                 context, clean=True, from_stage="design_finishing", to_stage="design_finishing",
             )
@@ -4767,7 +4767,7 @@ class LayoutSummaryHookTests(GenusFixtureTestCase):
             "wolf.backend.cadence_genus.validate_genus",
             return_value=(GenusValidation("flowtool", True, "/opt/cadence/flowtool"),),
         ), patch(
-            "wolf.backend.cadence_genus.subprocess.run", return_value=Mock(returncode=returncode),
+            "wolf.process_watch.subprocess.Popen", return_value=Mock(returncode=returncode, pid=4242),
         ), patch("wolf.layout_summary.run_layout_summary", return_value="written") as hook:
             status, run = run_genus(context, clean=True, from_stage="syn_generic", to_stage="syn_generic")
         manifest = yaml.safe_load((run / "wolf.resolved.yaml").read_text(encoding="utf-8"))

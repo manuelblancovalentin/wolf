@@ -1617,6 +1617,54 @@ def _status_stream(run_directory: Path) -> _StatusStream:
     return stream
 
 
+def _newest_rotated(base: Path) -> Optional[Path]:
+    """The newest of `base`, `base`1, `base`2, ... (a Cadence tool never
+    overwrites a log; each new session asked for `x.log` writes the next
+    free `x.log<N>`)."""
+    try:
+        siblings = [
+            entry for entry in base.parent.iterdir()
+            if entry.name == base.name
+            or (entry.name.startswith(base.name) and entry.name[len(base.name):].isdigit())
+        ]
+    except OSError:
+        return None
+    dated = []
+    for entry in siblings:
+        try:
+            dated.append((entry.stat().st_mtime, entry))
+        except OSError:
+            continue
+    return max(dated)[1] if dated else None
+
+
+def stage_logs(run_directory: Path, stage: str) -> list[tuple[str, str, float]]:
+    """(tool, run-relative path, last write) for the logs of `stage`'s
+    latest session: Flowtool's own `flowtool.<stage>.log*` and the tool's
+    `logs/<stage>.log*`. The tool is named from the stage's own status
+    records (`tool innovus`), "tool" when none says."""
+    tool = "tool"
+    spec = next((candidate for candidate in _run_stage_order(run_directory) if candidate.name == stage), None)
+    if spec is not None:
+        top_flow = _run_top_flow(run_directory)
+        for record in reversed(_status_stream(run_directory).records):
+            path = _flow_status_path(record, top_flow) if record.get("script") != "flowtool" else None
+            if path and path.startswith(f"{spec.path}.") and record.get("tool"):
+                tool = record["tool"]
+                break
+    result: list[tuple[str, str, float]] = []
+    for name, base in (("flowtool", run_directory / f"flowtool.{stage}.log"),
+                       (tool, run_directory / "logs" / f"{stage}.log")):
+        newest = _newest_rotated(base)
+        if newest is None:
+            continue
+        try:
+            result.append((name, newest.relative_to(run_directory).as_posix(), newest.stat().st_mtime))
+        except (OSError, ValueError):
+            continue
+    return result
+
+
 def stage_attempts(run_directory: Path) -> dict[str, tuple[int, Optional[float]]]:
     """{stage: (attempt number, unix time the attempt started)} for
     every stage Flowtool ran more than once in this run directory."""
@@ -2323,6 +2371,7 @@ def genus_run_stage_timestamps(run_directory: Path) -> dict[str, tuple[Optional[
         evidence.states, tuple(spec.name for spec in evidence.specs),
         run_directory=run_directory, evidence=evidence,
     )
+    attempts = stage_attempts(run_directory)
     result: dict[str, tuple[Optional[float], Optional[float]]] = {}
     for spec in evidence.specs:
         leaves, extra = _stage_effective_leaves(evidence, spec, include_queued=spec.name not in followed)
@@ -2337,6 +2386,11 @@ def genus_run_stage_timestamps(run_directory: Path) -> dict[str, tuple[Optional[
         span = _span(evidence, leaves, extra)
         if span is None:
             continue
+        attempt_start = attempts.get(spec.name, (None, None))[1]
+        if attempt_start is not None and span[0] is not None and attempt_start < span[0]:
+            # A rerun stage starts when its attempt did: a session's
+            # pre-steps can repeat, and only their latest start is kept.
+            span = (attempt_start, span[1])
         if rolled.get(spec.name) == "running":
             span = (span[0], None)
         result[spec.name] = span
@@ -4389,18 +4443,33 @@ def run_genus(
             generated_files=generated_files,
         )
     returncode = 0
-    for stage, command in zip(stages, commands):
-        result = subprocess.run(command, cwd=inputs.directory, check=False)
-        returncode = result.returncode
-        _update_run_digest(context, run_directory, run_tag)  # stage end
-        if returncode != 0:
-            break  # Matches the legacy runner: stop the sequence at the first failing stage.
-        if layout_stages is not None and wants_stage(layout_stages, stage):
-            from wolf import ui
-            from wolf.layout_summary import run_layout_summary
-            ui.info(f"Layout summary for {stage} (opt-in, untested step): {run_layout_summary(run_directory, stage)}")
+    from wolf.process_watch import record_wolf_process, run_recorded_process
+
+    with record_wolf_process(run_directory, f"{stages[0]}..{stages[-1]}" if stages else ""):
+        for stage, command in zip(stages, commands):
+            returncode = run_recorded_process(
+                run_directory, command, role="flowtool", stage=stage, cwd=inputs.directory,
+                log=_relative_to(inputs.directory / f"flowtool.{stage}.log", run_directory),
+            )
+            _update_run_digest(context, run_directory, run_tag)  # stage end
+            if returncode != 0:
+                break  # Matches the legacy runner: stop the sequence at the first failing stage.
+            if layout_stages is not None and wants_stage(layout_stages, stage):
+                from wolf import ui
+                from wolf.layout_summary import run_layout_summary
+                ui.info(
+                    f"Layout summary for {stage} (opt-in, untested step): "
+                    f"{run_layout_summary(run_directory, stage)}"
+                )
     _update_run_digest(context, run_directory, run_tag, ended=True)  # run end
     return returncode, run_directory
+
+
+def _relative_to(path: Path, base: Path) -> str:
+    try:
+        return path.resolve().relative_to(base.resolve()).as_posix()
+    except ValueError:
+        return path.name
 
 
 def _update_run_digest(context: ResolvedContext, run_directory: Path, run_tag: str, *, ended: bool = False) -> None:

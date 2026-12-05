@@ -338,9 +338,9 @@ class MixedLanguagePackageTests(unittest.TestCase):
 
     def test_genus_run_allocates_exact_directory_freezes_provenance_and_executes_locally(self):
         context = self._context()
-        completed = Mock(returncode=0)
+        completed = Mock(returncode=0, pid=4242)
         with patch("wolf.backend.cadence_genus.validate_genus", return_value=(GenusValidation("flowtool", True, "/opt/cadence/flowtool"),)), \
-             patch("wolf.backend.cadence_genus.subprocess.run", return_value=completed) as execute:
+             patch("wolf.process_watch.subprocess.Popen", return_value=completed) as execute:
             status, run = run_genus(context, clean=True)
         self.assertEqual(status, 0)
         self.assertEqual(run.name, "ibex-fabulous-mvp.1")
@@ -378,9 +378,9 @@ class MixedLanguagePackageTests(unittest.TestCase):
         between invocations of the *same* run -- that must not be
         mistaken for a genuinely different run identity and rejected."""
         context = self._context()
-        completed = Mock(returncode=0)
+        completed = Mock(returncode=0, pid=4242)
         with patch("wolf.backend.cadence_genus.validate_genus", return_value=(GenusValidation("flowtool", True, "/opt/cadence/flowtool"),)), \
-             patch("wolf.backend.cadence_genus.subprocess.run", return_value=completed):
+             patch("wolf.process_watch.subprocess.Popen", return_value=completed):
             status1, run1 = run_genus(context, clean=True, from_stage="syn_generic", to_stage="syn_generic")
             status2, run2 = run_genus(context, clean=False, from_stage="syn_map", to_stage="syn_map")
         self.assertEqual(status1, 0)
@@ -400,7 +400,7 @@ class MixedLanguagePackageTests(unittest.TestCase):
     def test_genus_failure_preserves_run_and_status(self):
         context = self._context()
         with patch("wolf.backend.cadence_genus.validate_genus", return_value=(GenusValidation("flowtool", True, "/opt/cadence/flowtool"),)), \
-             patch("wolf.backend.cadence_genus.subprocess.run", return_value=Mock(returncode=17)):
+             patch("wolf.process_watch.subprocess.Popen", return_value=Mock(returncode=17, pid=4242)):
             status, run = run_genus(context, clean=True)
         self.assertEqual(status, 17)
         self.assertTrue((run / "wolf.resolved.yaml").is_file())
@@ -410,7 +410,7 @@ class MixedLanguagePackageTests(unittest.TestCase):
         context = self._context()
         with patch("wolf.backend.cadence_genus.validate_genus", return_value=(
             GenusValidation("flowtool", True, "/opt/cadence/flowtool"),
-        )), patch("wolf.backend.cadence_genus.subprocess.run", return_value=Mock(returncode=23)) as execute:
+        )), patch("wolf.process_watch.subprocess.Popen", return_value=Mock(returncode=23, pid=4242)) as execute:
             status, run = run_genus(context, clean=True, interactive=True)
         self.assertEqual(status, 23)
         self.assertTrue((run / "wolf.resolved.yaml").is_file())
@@ -425,7 +425,7 @@ class MixedLanguagePackageTests(unittest.TestCase):
         context = self._context()
         with patch("wolf.backend.cadence_genus.validate_genus", return_value=(
             GenusValidation("flowtool", True, "/opt/cadence/flowtool"),
-        )), patch("wolf.backend.cadence_genus.subprocess.run", return_value=Mock(returncode=0)) as execute:
+        )), patch("wolf.process_watch.subprocess.Popen", return_value=Mock(returncode=0, pid=4242)) as execute:
             status, run = run_genus(
                 context, clean=True, interactive=True,
                 from_stage="syn_generic", to_stage="syn_opt",
@@ -475,10 +475,10 @@ class MixedLanguagePackageTests(unittest.TestCase):
 
     def test_genus_runs_an_implementation_stage_through_flowtool_not_innovus_directly(self):
         context = self._technology_context()
-        completed = Mock(returncode=0)
+        completed = Mock(returncode=0, pid=4242)
         with patch("wolf.backend.cadence_genus.validate_genus", return_value=(
             GenusValidation("flowtool", True, "/opt/cadence/flowtool"),
-        )), patch("wolf.backend.cadence_genus.subprocess.run", return_value=completed) as execute:
+        )), patch("wolf.process_watch.subprocess.Popen", return_value=completed) as execute:
             status, run = run_genus(
                 context, clean=True, from_stage="floorplan", to_stage="floorplan",
             )
@@ -497,10 +497,10 @@ class MixedLanguagePackageTests(unittest.TestCase):
         floorplan` later, picking up the same numbered run and provenance
         record -- not a separate "Innovus run"."""
         context = self._technology_context()
-        completed = Mock(returncode=0)
+        completed = Mock(returncode=0, pid=4242)
         with patch("wolf.backend.cadence_genus.validate_genus", return_value=(
             GenusValidation("flowtool", True, "/opt/cadence/flowtool"),
-        )), patch("wolf.backend.cadence_genus.subprocess.run", return_value=completed):
+        )), patch("wolf.process_watch.subprocess.Popen", return_value=completed):
             status1, run1 = run_genus(
                 context, clean=True, from_stage="syn_generic", to_stage="syn_opt",
             )

@@ -371,12 +371,18 @@ def build_snapshot(
         if qor_available:
             headline_metrics = headline_metrics_by_stage(extract_qor_metrics(run_directory))
 
+    status_stages = {stage.name: stage for stage in run_status.stages}
     stages = []
     for stage in digest["stages"]:
         name = stage["name"]
         if skip_pending and stage["status"] in ("pending", "skipped"):
             continue
         started, ended = stage_times.get(name, (None, None))
+        status_stage = status_stages.get(name)
+        termination = status_stage.termination if status_stage is not None else None
+        if ended is None and termination and termination.get("ended_unix"):
+            # A killed stage ended when its process did.
+            ended = float(termination["ended_unix"])
         steps = _stage_steps(run_directory, identity.backend, name)
         if skip_pending:
             steps = [step for step in steps if step["status"] not in ("pending", "skipped")]
@@ -387,6 +393,9 @@ def build_snapshot(
             "steps": steps,
             "scheduled_flows": _scheduled_flows(run_directory, identity.backend, name),
             "metrics": headline_metrics.get(name, []),
+            **({"termination": {
+                key: value for key, value in termination.items() if key != "ended_unix"
+            }} if termination else {}),
         })
 
     has_run_level_totals = any(
@@ -408,6 +417,8 @@ def build_snapshot(
             "status": run_status.state,
             "failed_stage": run_status.failed_stage,
             "stalled_stage": run_status.stalled_stage,
+            "killed_stage": run_status.killed_stage,
+            "processes": list(run_status.processes),
             "totals_as_of": totals_as_of,
             "qor": f"{run_directory.name}.qor.json" if qor_available else None,
             "setup": (
@@ -446,6 +457,8 @@ def render_human(snapshot: dict[str, Any]) -> None:
         ui.key_value("Failed stage", run["failed_stage"])
     if run.get("stalled_stage"):
         ui.key_value("Stalled stage", run["stalled_stage"])
+    if run.get("killed_stage"):
+        ui.key_value("Killed stage", run["killed_stage"])
     if run.get("flow_sha"):
         ui.key_value("Flow sha", run["flow_sha"])
     if snapshot.get("config") is None:

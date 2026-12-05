@@ -11,7 +11,7 @@ from wolf.backend.cadence_genus import (
     STAGE_ORDER, GenusInputs, _run_stage_order, genus_run_active_elapsed, genus_run_metrics,
     genus_run_stage_timestamps,
     genus_run_qor, genus_run_status, prepare_genus_inputs, rollup_stage_states, run_genus,
-    stage_step_detail, validate_genus,
+    stage_attempts, stage_logs, stage_step_detail, validate_genus,
 )
 from wolf.context import ResolvedContext
 
@@ -80,6 +80,18 @@ class CadenceFlowtoolBackend(Backend):
         if stage_times:
             # Internal convention, popped by load_status (see there).
             metrics["stage_timestamps"] = stage_times
+        # Same convention: the logs of every unfinished stage, which
+        # tell load_status when a stage whose process is gone was last
+        # active and whether its tool logged a signal.
+        logs = {
+            stage: stage_logs(Path(run_directory), stage)
+            for stage, (start, end) in stage_times.items() if start is not None and end is None
+        }
+        attempts = stage_attempts(Path(run_directory))
+        if any(logs.values()):
+            metrics["stage_logs"] = {stage: entries for stage, entries in logs.items() if entries}
+        if attempts:
+            metrics["stage_attempts"] = {stage: number for stage, (number, _) in attempts.items()}
         active_elapsed = genus_run_active_elapsed(Path(run_directory), stage_times=stage_times)
         if active_elapsed is not None:
             metrics["cadence.active_stage_elapsed_seconds"] = active_elapsed
@@ -93,6 +105,12 @@ class CadenceFlowtoolBackend(Backend):
         create_flow membership tree, qualified by flow.status's own
         current states (see stage_step_detail's own docstring)."""
         return stage_step_detail(Path(run_directory), stage)
+
+    def latest_log(self, run_directory) -> Optional[Path]:
+        """Flowtool's own `flow.latest.log`, a link it moves to each new
+        tool session's log (`logs/cts.log1`, say)."""
+        link = Path(run_directory) / "flow.latest.log"
+        return link if link.exists() else None
 
     def validate(
         self, context: Optional[Mapping[str, str]] = None

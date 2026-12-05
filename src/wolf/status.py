@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 from typing import Any, Sequence
@@ -22,6 +22,12 @@ class StageResult:
     status: str
     elapsed_seconds: float | None = None
     exit_code: int | None = None
+    # Which run of the stage in this run directory this is, when the
+    # backend reran it (2 for the first rerun); None for a first run.
+    attempt: int | None = None
+    # For a "killed" stage: what is known about how its process ended
+    # (see `_termination`).
+    termination: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         result: dict[str, Any] = {"name": self.name, "status": self.status}
@@ -29,6 +35,12 @@ class StageResult:
             result["elapsed_seconds"] = self.elapsed_seconds
         if self.exit_code is not None:
             result["exit_code"] = self.exit_code
+        if self.attempt is not None:
+            result["attempt"] = self.attempt
+        if self.termination is not None:
+            result["termination"] = {
+                key: value for key, value in self.termination.items() if key != "ended_unix"
+            }
         return result
 
 
@@ -48,6 +60,10 @@ class RunStatus:
     # end (or to now while a stage runs), when the backend records
     # stage start/end times; None otherwise.
     wall_elapsed_seconds: float | None = None
+    killed_stage: str | None = None
+    # The run's processes (see wolf.process_watch): recorded ones with
+    # how they ended, plus any live one working in the run directory.
+    processes: tuple[dict[str, Any], ...] = ()
 
     @property
     def stage_seconds(self) -> float:
@@ -76,6 +92,10 @@ class RunStatus:
             run["exit_code"] = self.exit_code
         if self.stalled_stage:
             run["stalled_stage"] = self.stalled_stage
+        if self.killed_stage:
+            run["killed_stage"] = self.killed_stage
+        if self.processes:
+            run["processes"] = list(self.processes)
         return {"schema": STATUS_SCHEMA, "run": run,
                 "stages": [stage.as_dict() for stage in self.stages],
                 "metrics": self.metrics}
@@ -212,49 +232,173 @@ def load_status(run_directory: Path, *, backend_hint: str | None = None) -> RunS
         for stage in stages
     )
 
-    # A stage recorded as "running" whose own tool process is no longer
-    # working in this run directory (killed, OOM-killed, a crashed
-    # licence daemon -- anything that stopped updating flow.status
-    # without ever writing a clean "failed") is "stalled", not
-    # "running": nothing will ever move it forward again on its own.
-    # See wolf.process_watch -- no tool name is assumed, so this is the
-    # same check for every backend.
-    if any(stage.status == "running" for stage in stages):
-        from wolf.process_watch import run_is_alive
+    # Same internal conventions: {stage: [(tool, run-relative log, last
+    # write)]} for each unfinished stage, and {stage: attempt number}
+    # for a stage the backend reran in this run directory.
+    stage_logs = metrics.pop("stage_logs", {})
+    if not isinstance(stage_logs, dict):
+        stage_logs = {}
+    attempts = metrics.pop("stage_attempts", {})
+    if isinstance(attempts, dict) and attempts:
+        stages = tuple(
+            replace(stage, attempt=attempts[stage.name]) if stage.name in attempts else stage
+            for stage in stages
+        )
 
+    from wolf import process_watch
+
+    try:
+        recorded_processes = process_watch.recorded_processes(run)
+    except OSError:
+        recorded_processes = []
+    live_processes: tuple[process_watch.RunProcess, ...] = ()
+    extra_marks: list[float] = []
+    # A stage recorded as "running" whose own tool process is no longer
+    # working in this run directory is not running: nothing will ever
+    # move it forward again on its own. It is "killed" when there is
+    # evidence of how its process ended (a recorded signal or OOM kill,
+    # a signal its log reports, a recorded tool session gone without a
+    # normal finish), "stalled" otherwise. Its elapsed time stops at its
+    # last activity. See wolf.process_watch -- no tool name is assumed,
+    # so this is the same check for every backend.
+    if any(stage.status == "running" for stage in stages):
         try:
-            alive = run_is_alive(run)
+            live_processes = process_watch.run_processes(run)
+            alive = bool(live_processes)
         except OSError:
             alive = True  # Unable to tell: never claim "stalled" on a guess.
         if not alive:
-            stages = tuple(
-                StageResult(stage.name, "stalled", stage.elapsed_seconds, stage.exit_code)
-                if stage.status == "running" else stage
-                for stage in stages
-            )
+            metrics.pop("cadence.current_activity", None)
+            settled = []
+            for stage in stages:
+                if stage.status != "running":
+                    settled.append(stage)
+                    continue
+                termination = _termination(run, stage.name, recorded_processes, stage_logs.get(stage.name, ()))
+                last = _last_activity(stage_logs.get(stage.name, ()), termination)
+                start = (stage_times.get(stage.name) or (None, None))[0]
+                elapsed = stage.elapsed_seconds
+                if last is not None and start is not None and stage.name not in recorded:
+                    elapsed = max(last - start, 0.0)
+                    extra_marks.append(last)
+                settled.append(replace(
+                    stage, status="killed" if termination else "stalled",
+                    elapsed_seconds=elapsed, termination=termination,
+                ))
+            stages = tuple(settled)
 
     if not stages:
         state = "not started"
     elif any(stage.status == "failed" for stage in stages):
         state = "failed"
+    elif any(stage.status == "killed" for stage in stages):
+        state = "killed"
     elif any(stage.status == "stalled" for stage in stages):
         state = "stalled"
     elif all(stage.status in ("complete", "skipped") for stage in stages):
         state = "completed"
-    elif any(stage.status in {"complete", "running"} for stage in stages):
+    elif any(stage.status == "running" for stage in stages):
+        state = "running"
+    elif any(stage.status == "complete" for stage in stages):
         state = "partial/incomplete"
     else:
         state = "not started"
     failed = next((stage.name for stage in stages if stage.status == "failed"), None)
     stalled = next((stage.name for stage in stages if stage.status == "stalled"), None)
+    killed = next((stage.name for stage in stages if stage.status == "killed"), None)
     return RunStatus(
         run, environment, run.name, backend, state, stages, metrics, failed, stalled_stage=stalled,
-        wall_elapsed_seconds=_wall_elapsed(stage_times, stages, now),
+        wall_elapsed_seconds=_wall_elapsed(stage_times, stages, now, extra_marks),
+        killed_stage=killed,
+        processes=_process_entries(recorded_processes, live_processes, now),
     )
+
+
+def _termination(
+    run: Path, stage: str, processes: Sequence[Any], logs: Sequence[Any],
+) -> dict[str, Any] | None:
+    """What is known about how `stage`'s process ended, or None when
+    nothing says it was killed. Prefers a recorded tool session over the
+    invocation that ran it, then falls back on the stage's logs (a run
+    started before WOLF recorded processes)."""
+    from wolf import process_watch
+
+    killed = [
+        process for process in processes
+        if process.state == "killed" and process.stage and stage in process.stage.split(".")
+    ]
+    # The latest attempt's tool session first, then the invocation.
+    killed.sort(key=lambda process: (process.role in ("wolf", "flowtool"), -process.started))
+    signal = next((process.signal for process in killed if process.signal), None)
+    cause = next((process.cause for process in killed if process.cause), None)
+    if killed:
+        chosen = killed[0]
+        result: dict[str, Any] = {"tool": chosen.role, "pid": chosen.pid}
+        ended = chosen.ended
+    else:
+        result = {}
+        ended = None
+        for entry in logs:
+            try:
+                tool, relative, _modified = entry
+            except (TypeError, ValueError):
+                continue
+            ending = process_watch.log_ending(run / relative)
+            if ending is None or ending.normal or not ending.signal:
+                continue
+            signal = signal or ending.signal
+            result.setdefault("tool", tool)
+            ended = max(ended or 0.0, ending.modified or 0.0) or None
+        if not signal:
+            return None
+    if signal:
+        result["signal"] = signal
+    if cause:
+        result["cause"] = cause
+    if ended:
+        result["ended"] = process_watch.iso_time(ended)
+        result["ended_unix"] = ended
+    return result
+
+
+def _last_activity(logs: Sequence[Any], termination: dict[str, Any] | None) -> float | None:
+    """When a stage whose process is gone last showed activity: its
+    logs' last write, or when its killed process was found to end."""
+    marks = []
+    for entry in logs:
+        try:
+            marks.append(float(entry[2]))
+        except (TypeError, ValueError, IndexError):
+            continue
+    if termination and termination.get("ended_unix"):
+        marks.append(float(termination["ended_unix"]))
+    return max(marks) if marks else None
+
+
+def _process_entries(recorded: Sequence[Any], live: Sequence[Any], now: float) -> tuple[dict[str, Any], ...]:
+    """JSON-ready entries for the run's processes: every recorded one,
+    then any live process in the run directory the run did not record
+    (a run started before WOLF recorded processes)."""
+    from wolf import process_watch
+
+    entries = [process.as_dict() for process in recorded]
+    known = {process.pid for process in recorded if process.state == "running"}
+    for process in live:
+        if process.pid in known:
+            continue
+        entry: dict[str, Any] = {
+            "pid": process.pid, "tool": process_watch.tool_name(process.command), "state": "running",
+            "started": process_watch.iso_time(process.start), "rss_gib": round(process.rss_gib, 2),
+        }
+        if process.orphaned:
+            entry["orphaned"] = True
+        entries.append(entry)
+    return tuple(entries)
 
 
 def _wall_elapsed(
     stage_times: dict[str, Any], stages: Sequence[StageResult], now: float,
+    extra_marks: Sequence[float] = (),
 ) -> float | None:
     """First stage start to the last recorded end, or to now while a
     stage is running. None when no stage has a recorded start."""
@@ -271,6 +415,7 @@ def _wall_elapsed(
             marks.append(float(end))
     if not starts:
         return None
+    marks.extend(extra_marks)
     end = now if any(stage.status == "running" for stage in stages) else max(marks)
     return max(end - min(starts), 0.0)
 
@@ -305,9 +450,11 @@ def _format_elapsed(value: float | None) -> str:
 
 _STATE_STYLES = {
     "complete": "green", "running": "yellow", "failed": "red", "stalled": "yellow",
-    "skipped": "dim",
+    "killed": "bold red", "skipped": "dim",
 }
-_STATE_MARKERS = {"complete": "●", "running": "●", "failed": "●", "stalled": "⚠", "skipped": "⊘"}
+_STATE_MARKERS = {
+    "complete": "●", "running": "●", "failed": "●", "stalled": "⚠", "killed": "✖", "skipped": "⊘",
+}
 
 
 def _status_cell(value: str, *, spin: bool = False):
@@ -325,45 +472,114 @@ def _status_cell(value: str, *, spin: bool = False):
     return Text(f"{marker} {value}", style=style)
 
 
-def _process_lines(status: RunStatus):
-    """One line per live process this user has working in the run
-    directory (PID, elapsed, memory, command) -- see
-    `wolf.process_watch`. Shown whenever a stage is still "running" or
-    "stalled"; a finished run (nothing left to watch) omits the
-    section entirely rather than printing an empty one. An orphaned
-    process (the run directory itself was removed while it kept
-    working there) is flagged in the line itself, not hidden."""
-    from rich.text import Text
+def _process_state_text(entry: dict[str, Any]) -> str:
+    """"running", "exited", "failed (exit 2)", "killed (SIGTERM, OOM
+    kill)" -- one process's state with what is known about its end."""
+    state = str(entry.get("state", "unknown"))
+    details = []
+    if state == "failed" and entry.get("exit_code") is not None:
+        details.append(f"exit {entry['exit_code']}")
+    if entry.get("signal"):
+        details.append(str(entry["signal"]))
+    if entry.get("cause") == "oom-kill":
+        details.append("OOM kill")
+    return f"{state} ({', '.join(details)})" if details else state
 
-    if status.state not in ("running", "partial/incomplete", "stalled"):
-        return []
-    from wolf.process_watch import run_processes
 
+def _iso_seconds(value: Any) -> float | None:
+    from datetime import datetime, timezone
     try:
-        processes = run_processes(status.run_directory)
-    except OSError:
-        return []
-    if not processes:
-        if status.state == "stalled":
-            line = Text("  ")
-            line.append("No process", style="bold blue")
-            line.append(": nothing of yours is working in the run directory anymore.")
-            return [line]
-        return []
+        parsed = datetime.strptime(str(value), "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=timezone.utc).timestamp()
+
+
+def process_rows(status: RunStatus, *, now: float | None = None) -> list[tuple[str, str, str, str, str, str]]:
+    """(PID, tool, stage, elapsed, RSS, state) for each of the run's
+    processes -- see `RunStatus.processes`. Elapsed runs to now for a
+    live process and to its end for one that has ended."""
     import time
 
-    now = time.time()
-    lines = []
-    for process in processes:
+    now = time.time() if now is None else now
+    rows = []
+    for entry in status.processes:
+        started = _iso_seconds(entry.get("started"))
+        ended = _iso_seconds(entry.get("ended")) if entry.get("ended") else None
+        elapsed = "-" if started is None else _format_elapsed((ended if ended is not None else now) - started)
+        rss = f"{entry['rss_gib']:.1f} GiB" if isinstance(entry.get("rss_gib"), (int, float)) else "-"
+        rows.append((
+            str(entry.get("pid", "-")), str(entry.get("tool", "-")), str(entry.get("stage") or "-"),
+            elapsed, rss, _process_state_text(entry) + ("  ORPHAN: run directory deleted" if entry.get("orphaned") else ""),
+        ))
+    return rows
+
+
+_PROCESS_STATE_STYLES = {"running": "yellow", "exited": "green", "failed": "red", "killed": "bold red"}
+
+
+def _process_table(status: RunStatus):
+    """The run's processes as a table (PID, tool, stage, elapsed, RSS,
+    state), or None when there are none to show. A finished run lists
+    only processes that did not exit normally; a running, stalled or
+    killed one lists them all."""
+    from rich.table import Table
+    from rich.text import Text
+
+    rows = process_rows(status)
+    if status.state not in ("running", "partial/incomplete", "stalled", "killed"):
+        rows = [row for row in rows if not row[5].startswith("exited")]
+    if not rows:
+        return None
+    table = Table(show_header=True, header_style="bold cyan", box=None, pad_edge=False)
+    for name, justify in (("PID", "right"), ("Tool", "left"), ("Stage", "left"),
+                          ("Elapsed", "right"), ("RSS", "right"), ("State", "left")):
+        table.add_column(name, justify=justify)  # type: ignore[arg-type]
+    for row in rows:
+        state_style = _PROCESS_STATE_STYLES.get(row[5].split(" ", 1)[0], "")
+        table.add_row(*row[:5], Text(row[5], style=state_style))
+    return table
+
+
+def _process_lines(status: RunStatus):
+    """The Processes section's renderables: the process table, or a
+    one-line note for a stalled or killed run with nothing left
+    working in the run directory."""
+    from rich.text import Text
+
+    table = _process_table(status)
+    if table is not None:
+        return [table]
+    if status.state in ("stalled", "killed"):
         line = Text("  ")
-        line.append(f"pid {process.pid}", style="bold blue")
-        line.append(f"  {_format_elapsed(now - process.start)}")
-        line.append(f"  {process.rss_gib:.1f} GiB")
-        line.append(f"  {process.command[:80]}")
-        if process.orphaned:
-            line.append("  ORPHAN: run directory deleted", style="bold red")
-        lines.append(line)
-    return lines
+        line.append("No process", style="bold blue")
+        line.append(": nothing of yours is working in the run directory anymore.")
+        return [line]
+    return []
+
+
+def termination_text(status: RunStatus) -> str | None:
+    """"cts: innovus pid 1234 killed (SIGTERM, OOM kill) at 2026-12-04
+    23:03:12" for a killed run, else None."""
+    stage = next((stage for stage in status.stages if stage.status == "killed"), None)
+    if stage is None or not stage.termination:
+        return None
+    termination = stage.termination
+    what = str(termination.get("tool", "process"))
+    if termination.get("pid"):
+        what += f" pid {termination['pid']}"
+    details = []
+    if termination.get("signal"):
+        details.append(str(termination["signal"]))
+    if termination.get("cause") == "oom-kill":
+        details.append("OOM kill")
+    text = f"{stage.name}: {what} killed"
+    if details:
+        text += f" ({', '.join(details)})"
+    if termination.get("ended_unix"):
+        import time
+        text += " at " + time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(termination["ended_unix"])))
+    return text
 
 
 def _stages_table(
@@ -450,6 +666,8 @@ def _build_renderable(status: RunStatus):
             kv("Exit code", failed_result.exit_code)
     if status.stalled_stage:
         kv("Stalled stage", f"{status.stalled_stage} (no process is working in the run directory anymore)")
+    if status.killed_stage:
+        kv("Killed", termination_text(status) or status.killed_stage)
     kv("Run directory", status.run_directory)
     current_activity = status.metrics.get("cadence.current_activity")
     if current_activity:
@@ -553,6 +771,8 @@ def render_live(
         kv("Failed stage", status.failed_stage)
     if status.stalled_stage:
         kv("Stalled stage", f"{status.stalled_stage} (no process is working in the run directory anymore)")
+    if status.killed_stage:
+        kv("Killed", termination_text(status) or status.killed_stage)
     current_activity = status.metrics.get("cadence.current_activity")
     if current_activity:
         kv("Activity", current_activity)

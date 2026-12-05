@@ -145,6 +145,45 @@ proc wolf_step_canonical_path {} {
     return $result
 }
 
+# Records this tool session (Innovus, Genus) in the run's own
+# wolf.processes, once, the first time any step reports: its PID, the
+# flow it is running, and its log. `wolf status` and `wolf monitor` use
+# it to say which process of a run is alive and, once one is gone
+# without a normal finish, that it was killed. Bookkeeping only: any
+# failure is reported and ignored.
+proc wolf_record_tool_process {wolf_run_directory flow_path} {
+    if {[info exists ::wolf_tool_process_recorded]} {
+        return
+    }
+    set ::wolf_tool_process_recorded 1
+    if {[catch {
+        set tool ""
+        catch {set tool [get_db program_short_name]}
+        if {$tool eq ""} {
+            catch {set tool [file tail [info nameofexecutable]]}
+        }
+        if {$tool eq ""} {
+            set tool tool
+        }
+        set log ""
+        catch {set log [get_db log_file]}
+        set root "[file normalize $wolf_run_directory]/"
+        if {$log ne "" && [file pathtype $log] ne "relative"} {
+            set log [file normalize $log]
+            if {[string first $root $log] == 0} {
+                set log [string range $log [string length $root] end]
+            } else {
+                set log ""
+            }
+        }
+        set handle [open [file join $wolf_run_directory wolf.processes] a]
+        puts $handle "start|[clock seconds]|[pid]|$tool|$flow_path|log=$log"
+        close $handle
+    } message]} {
+        wolf_error "wolf_record_tool_process failed (ignored): $message"
+    }
+}
+
 proc wolf_write_step_status {step_name status} {
     set wolf_run_directory [get_flow_config run_directory -quiet]
     if {$wolf_run_directory eq ""} {
@@ -152,6 +191,7 @@ proc wolf_write_step_status {step_name status} {
     }
     if {[catch {
         set flow_path [wolf_step_canonical_path]
+        wolf_record_tool_process $wolf_run_directory $flow_path
         set canonical_path [expr {$flow_path eq "" ? "" : "$flow_path.$step_name"}]
         set handle [open [file join $wolf_run_directory wolf.step-status] a]
         puts $handle "$step_name|$status|[clock seconds]|$canonical_path"

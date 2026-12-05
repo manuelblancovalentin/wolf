@@ -4,6 +4,7 @@ stage starts with `schedule_flow` (its report flow). The fixture mirrors
 the record formats of a real CERN-flow run (efpga_fabric.10)."""
 
 import json
+import os
 from pathlib import Path
 import tempfile
 import time
@@ -12,6 +13,7 @@ import unittest
 import yaml
 
 from wolf.backend.flow_features import disabled_flow_members, evaluate_feature_condition
+from wolf.process_watch import RunProcess
 
 FLOW_YAML = """\
 flow_current:
@@ -53,6 +55,7 @@ flows:
 """
 
 PRECTS = "flow_current.implementation.prects"
+_LIVE = (RunProcess(pid=4242, start=time.time(), rss_gib=1.0, command="innovus -batch", cwd="", orphaned=False),)
 CTS = "flow_current.implementation.cts"
 REPORT = f"{PRECTS}.report_place_subflow.report_place"
 CHILD_OF = "{flow:flow_current flow:implementation flow:prects flow:report_place_subflow}"
@@ -191,7 +194,7 @@ class RunningStageElapsedTests(StageProgressFixture):
         from unittest import mock
 
         from wolf.status import elapsed_fields, load_status
-        with mock.patch("wolf.process_watch.run_is_alive", return_value=True):
+        with mock.patch("wolf.process_watch.run_processes", return_value=_LIVE):
             status = load_status(self.run)
         cts = next(stage for stage in status.stages if stage.name == "cts")
         self.assertEqual(cts.status, "running")
@@ -307,7 +310,7 @@ class RerunStageTests(StageProgressFixture):
         from unittest import mock
 
         from wolf.status import load_status
-        with mock.patch("wolf.process_watch.run_is_alive", return_value=True):
+        with mock.patch("wolf.process_watch.run_processes", return_value=_LIVE):
             return load_status(self.run)
 
     def test_a_rerun_stage_runs_from_its_own_attempt_start(self):
@@ -316,7 +319,7 @@ class RerunStageTests(StageProgressFixture):
         self.assertEqual(stages["cts"].status, "running")
         self.assertAlmostEqual(stages["cts"].elapsed_seconds, 300, delta=30)
         self.assertEqual(stages["prects"].status, "complete")
-        self.assertEqual(status.state, "partial/incomplete")
+        self.assertEqual(status.state, "running")
         self.assertAlmostEqual(status.wall_elapsed_seconds, 20 * 3600, delta=30)
 
     def test_the_rerun_is_numbered_and_the_old_attempt_is_not_reported_as_current(self):
@@ -365,6 +368,78 @@ class RunningStageInStatusDirectoryTests(StageProgressFixture):
         started, ended = genus_run_stage_timestamps(self.run)["cts"]
         self.assertAlmostEqual(started, self.cts_start, delta=1)
         self.assertIsNone(ended)
+
+
+class KilledStageTests(StageProgressFixture):
+    """cts's session died an hour ago (killed, nothing left running in
+    the run directory)."""
+
+    def setUp(self):
+        super().setUp()
+        self.died = time.time() - 1800
+        logs = self.run / "logs"
+        logs.mkdir()
+        (logs / "cts.log").write_text("*** Starting place_detail ***\n", encoding="utf-8")
+        (self.run / "flowtool.cts.log").write_text(
+            "Waiting for flows to return... (1 running)\n**INFO (SIGNAL): Exiting on SIGTERM\n", encoding="utf-8",
+        )
+        for path in (logs / "cts.log", self.run / "flowtool.cts.log"):
+            os.utime(path, (self.died, self.died))
+
+    def status(self):
+        from unittest import mock
+
+        from wolf.status import load_status
+        with mock.patch("wolf.process_watch.run_processes", return_value=()):
+            return load_status(self.run)
+
+    def test_a_stage_whose_log_reports_a_signal_is_killed_and_stops_counting(self):
+        status = self.status()
+        cts = next(stage for stage in status.stages if stage.name == "cts")
+        self.assertEqual(cts.status, "killed")
+        self.assertEqual(cts.termination["signal"], "SIGTERM")
+        self.assertAlmostEqual(cts.elapsed_seconds, self.died - self.cts_start, delta=5)
+        self.assertEqual((status.state, status.killed_stage), ("killed", "cts"))
+        self.assertAlmostEqual(status.wall_elapsed_seconds, self.died - self.run_start, delta=5)
+        self.assertNotIn("cadence.current_activity", status.metrics)
+        stage = status.as_dict()["stages"][[s.name for s in status.stages].index("cts")]
+        self.assertEqual(stage["termination"]["signal"], "SIGTERM")
+        self.assertNotIn("ended_unix", stage["termination"])
+
+    def test_a_recorded_tool_session_names_the_process(self):
+        (self.run / "wolf.processes").write_text(
+            f"start|{self.cts_start - 5}|900101|flowtool|cts|kind=invocation;log=flowtool.cts.log\n"
+            f"start|{self.cts_start}|900102|innovus|{CTS}|log=logs/cts.log\n",
+            encoding="utf-8",
+        )
+        status = self.status()
+        cts = next(stage for stage in status.stages if stage.name == "cts")
+        self.assertEqual((cts.termination["tool"], cts.termination["pid"]), ("innovus", 900102))
+        self.assertEqual({entry["pid"]: entry["state"] for entry in status.processes},
+                         {900101: "killed", 900102: "killed"})
+        from wolf.status import termination_text
+        self.assertIn("innovus pid 900102 killed (SIGTERM)", termination_text(status))
+
+    def test_without_evidence_a_dead_stage_is_stalled(self):
+        (self.run / "flowtool.cts.log").write_text("Waiting for flows to return...\n", encoding="utf-8")
+        os.utime(self.run / "flowtool.cts.log", (self.died, self.died))
+        status = self.status()
+        self.assertEqual((status.state, status.stalled_stage), ("stalled", "cts"))
+        cts = next(stage for stage in status.stages if stage.name == "cts")
+        self.assertAlmostEqual(cts.elapsed_seconds, self.died - self.cts_start, delta=5)
+
+    def test_the_snapshot_reports_the_kill(self):
+        from unittest import mock
+
+        from wolf.snapshot import build_snapshot
+        with mock.patch("wolf.process_watch.run_processes", return_value=()):
+            snapshot = build_snapshot(self.run)
+        cts = next(stage for stage in snapshot["stages"] if stage["name"] == "cts")
+        self.assertEqual(cts["status"], "killed")
+        self.assertEqual(cts["termination"]["signal"], "SIGTERM")
+        self.assertIsNotNone(cts["ended"])
+        self.assertEqual(snapshot["run"]["killed_stage"], "cts")
+        json.dumps(snapshot)
 
 
 class SettledStepStateTests(unittest.TestCase):

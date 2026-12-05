@@ -49,15 +49,15 @@ _STAGE_QOR_METRIC_MAP: dict[str, tuple[str, str]] = {
 _STAGE_STATUS_MAP = {
     "complete": "succeeded", "failed": "failed", "running": "running",
     "unknown": "pending", "pending": "pending", "stalled": "stalled",
-    "skipped": "skipped",
+    "killed": "killed", "skipped": "skipped",
 }
 
 
 def digest_stage_status(raw: str) -> str:
     """Map a backend/status.py-vocabulary stage status (complete/
-    running/pending/failed/stalled/skipped/unknown) onto the digest's
-    own closed succeeded/running/pending/failed/stalled/skipped
-    vocabulary. Public so `wolf.snapshot`'s own `stages[].steps[]`
+    running/pending/failed/stalled/killed/skipped/unknown) onto the
+    digest's own closed succeeded/running/pending/failed/stalled/
+    killed/skipped vocabulary. Public so `wolf.snapshot`'s own `stages[].steps[]`
     (sourced from a backend's own step-detail vocabulary, not the
     digest's) can reuse the identical mapping instead of duplicating
     it."""
