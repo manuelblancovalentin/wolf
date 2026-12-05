@@ -1,4 +1,5 @@
 import asyncio
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -6,7 +7,7 @@ import unittest
 
 from textual.widgets import Tree
 
-from wolf.monitor_app import MonitorApp
+from wolf.monitor_app import MonitorApp, tail_lines
 
 
 def _run_async(coro):
@@ -210,6 +211,106 @@ class MonitorAppTests(unittest.TestCase):
                 self.assertIn("972.8", row)
 
         _run_async(drive())
+
+    def _running_syn_map(self):
+        self._write_status(
+            "{script flowtool status invoked arguments "
+            "{-from syn_map -to syn_map -interactive}}\n"
+        )
+        self._write_events("block_start|starting|1700000000\n")
+
+    def test_skipped_stages_can_be_hidden_and_shown_again(self):
+        self._running_syn_map()
+
+        async def drive():
+            app = MonitorApp(self.run_directory)
+            async with app.run_test(size=(160, 55)) as pilot:
+                await pilot.pause()
+                names = [node.data for node in self._stage_nodes(app)]
+                self.assertIn("syn_generic", names)  # Skipped: syn_map, after it, started.
+                self.assertTrue(app.check_action("hide_skipped", ()))
+                self.assertFalse(app.check_action("show_skipped", ()))
+                titles = [command.title for command in app.get_system_commands(app.screen)]
+                self.assertIn("Hide skipped stages and steps", titles)
+                await pilot.press("s")
+                await pilot.pause()
+                names = [node.data for node in self._stage_nodes(app)]
+                self.assertNotIn("syn_generic", names)
+                self.assertIn("syn_map", names)
+                self.assertTrue(app.check_action("show_skipped", ()))
+                titles = [command.title for command in app.get_system_commands(app.screen)]
+                self.assertIn("Show skipped stages and steps", titles)
+                await pilot.press("s")
+                await pilot.pause()
+                self.assertIn("syn_generic", [node.data for node in self._stage_nodes(app)])
+
+        _run_async(drive())
+
+    def test_the_processes_working_in_the_run_are_listed(self):
+        self._running_syn_map()
+
+        async def drive():
+            app = MonitorApp(self.run_directory)
+            async with app.run_test(size=(160, 55)) as pilot:
+                await pilot.pause()
+                widget = app.query_one("#processes")
+                self.assertTrue(widget.display)
+                rendered = self._plain(app, widget)
+                self.assertIn(str(self._worker.pid), rendered)
+                self.assertIn("sleep", rendered)
+                self.assertIn("running", rendered)
+
+        _run_async(drive())
+
+    @staticmethod
+    def _plain(app, widget):
+        from rich.console import Console
+
+        with open(os.devnull, "w", encoding="utf-8") as sink:
+            console = Console(width=150, record=True, file=sink)
+            console.print(widget.content)
+            return console.export_text()
+
+    def test_the_log_panel_follows_the_latest_log_and_fills_the_space(self):
+        self._running_syn_map()
+        logs = self.run_directory / "logs"
+        logs.mkdir()
+        (logs / "syn_map.log").write_text("".join(f"line {n}\n" for n in range(500)), encoding="utf-8")
+        (self.run_directory / "flow.latest.log").symlink_to("logs/syn_map.log")
+
+        async def drive():
+            app = MonitorApp(self.run_directory)
+            async with app.run_test(size=(160, 55)) as pilot:
+                await pilot.pause()
+                await pilot.pause()
+                widget = app.query_one("#log")
+                self.assertEqual(widget.border_title, "flow.latest.log → logs/syn_map.log")
+                rendered = self._plain(app, widget).splitlines()
+                height = widget.content_size.height
+                self.assertGreater(height, 3)
+                self.assertEqual(rendered[-1].strip(), "line 499")
+                self.assertEqual(len(rendered), height)
+                (logs / "syn_map.log1").write_text("new session \x1b[1;31mred\x1b[0m\n", encoding="utf-8")
+                (self.run_directory / "flow.latest.log").unlink()
+                (self.run_directory / "flow.latest.log").symlink_to("logs/syn_map.log1")
+                app._refresh()
+                await pilot.pause()
+                await pilot.pause()
+                self.assertEqual(widget.border_title, "flow.latest.log → logs/syn_map.log1")
+                self.assertEqual(self._plain(app, widget).strip(), "new session red")
+
+        _run_async(drive())
+
+
+class TailLinesTests(unittest.TestCase):
+    def test_the_last_lines_of_a_long_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "big.log"
+            path.write_text("".join(f"{n:06d} " + "x" * 90 + "\n" for n in range(20000)), encoding="utf-8")
+            lines = tail_lines(path, 3)
+            self.assertEqual([line[:6] for line in lines], ["019997", "019998", "019999"])
+            self.assertEqual(tail_lines(path, 0), [])
+            self.assertEqual(tail_lines(Path(directory) / "missing", 5), [])
 
 
 if __name__ == "__main__":

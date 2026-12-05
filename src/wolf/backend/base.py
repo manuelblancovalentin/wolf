@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Mapping, Optional, Sequence
 
 if TYPE_CHECKING:
@@ -67,3 +68,8 @@ class Backend(ABC):
         wolf.stage-results) simply has nothing more to show, and the
         watch panel omits the tree."""
         return ()
+
+    def latest_log(self, run_directory) -> Optional[Path]:
+        """The log the run is writing now (or wrote last), for `wolf
+        monitor`'s log panel. None when the backend names none."""
+        return None

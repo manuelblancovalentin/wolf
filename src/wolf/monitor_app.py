@@ -19,17 +19,66 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-from textual.app import App, ComposeResult
+import os
+
+from textual.app import App, ComposeResult, SystemCommand
+from textual.binding import Binding
 from textual.widgets import Footer, Header, Static, Tree
 from textual.widgets.tree import TreeNode
 
 from wolf.backend import get_backend
 from wolf.status import (
-    RunStatus, _format_elapsed, _STATE_MARKERS, _STATE_STYLES, elapsed_fields, load_status,
+    RunStatus, _format_elapsed, _process_table, _STATE_MARKERS, _STATE_STYLES, elapsed_fields,
+    load_status, termination_text,
 )
 from wolf.ui import WOLF_HEADER, _banner_text
 
 _POLL_SECONDS = 1.5
+# The most of a log the panel ever reads back from its end.
+_TAIL_BYTES = 262144
+
+
+def tail_lines(path: Path, count: int) -> list[str]:
+    """The last `count` lines of a text file, read from its end (a tool
+    log runs to gigabytes), without line endings. [] when unreadable."""
+    if count <= 0:
+        return []
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            end = handle.tell()
+            data = b""
+            position = end
+            while position > 0 and data.count(b"\n") <= count and end - position < _TAIL_BYTES:
+                step = min(8192, position)
+                position -= step
+                handle.seek(position)
+                data = handle.read(step) + data
+    except OSError:
+        return []
+    lines = data.decode("utf-8", errors="replace").replace("\r", "").split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    if position > 0 and lines:
+        lines = lines[1:]  # Most likely a partial first line.
+    return [line.expandtabs() for line in lines[-count:]]
+
+
+def _log_title(run_directory: Path, log: Path) -> str:
+    """"flow.latest.log → logs/cts.log1": the link and where it points
+    now, relative to the run directory (just the file name when it
+    points outside it)."""
+    if not log.is_symlink():
+        try:
+            return log.relative_to(run_directory).as_posix()
+        except ValueError:
+            return log.name
+    try:
+        target = log.resolve()
+        shown = target.relative_to(run_directory.resolve()).as_posix()
+    except (OSError, ValueError):
+        shown = log.resolve().name
+    return f"{log.name} → {shown}"
 
 # Fixed column widths -- the header Static and every stage row are
 # built from the same widths, so a stage row's own columns line up
@@ -106,16 +155,28 @@ class MonitorApp(App[None]):
     Screen { background: $surface; }
     #info { padding: 0 1; }
     #columns-header { padding: 1 1 0 1; }
-    #stages { padding: 0 1; }
+    #stages { padding: 0 1; height: auto; max-height: 60%; }
+    #processes { padding: 1 1 0 1; height: auto; }
+    #log {
+        height: 1fr; min-height: 4; margin: 1 1 0 1; padding: 0 1;
+        border: round $primary; border-title-color: $text-muted;
+    }
     """
     TITLE = "WOLF monitor"
-    BINDINGS = [("q", "quit", "Quit")]
+    BINDINGS = [
+        Binding("q", "quit", "Quit"),
+        # One key, two labels: only the one that applies is shown.
+        Binding("s", "hide_skipped", "Hide skipped"),
+        Binding("s", "show_skipped", "Show skipped"),
+    ]
 
     def __init__(self, run_directory: Path):
         super().__init__()
         self._run_directory = run_directory
         self._expanded_stage: Optional[str] = None
         self._auto_expand_done = False
+        self._hide_skipped = False
+        self._status: Optional[RunStatus] = None
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -123,7 +184,45 @@ class MonitorApp(App[None]):
         yield Static(id="info")
         yield Static(_header_text(), id="columns-header")
         yield Tree("Stages", id="stages")
+        yield Static(id="processes")
+        yield Static(id="log")
         yield Footer()
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> Optional[bool]:
+        if action == "hide_skipped":
+            return not self._hide_skipped
+        if action == "show_skipped":
+            return self._hide_skipped
+        return True
+
+    def get_system_commands(self, screen):
+        yield from super().get_system_commands(screen)
+        if self._hide_skipped:
+            yield SystemCommand(
+                "Show skipped stages and steps", "List stages and steps the run leaves out again (s)",
+                self.action_show_skipped,
+            )
+        else:
+            yield SystemCommand(
+                "Hide skipped stages and steps", "Leave out stages and steps the run skips (s)",
+                self.action_hide_skipped,
+            )
+
+    def action_hide_skipped(self) -> None:
+        self._set_hide_skipped(True)
+
+    def action_show_skipped(self) -> None:
+        self._set_hide_skipped(False)
+
+    def _set_hide_skipped(self, hide: bool) -> None:
+        self._hide_skipped = hide
+        self.refresh_bindings()
+        if self._status is not None:
+            self._update_tree(self._status)
+
+    def on_resize(self) -> None:
+        # The log panel shows as many lines as fit: redraw it at once.
+        self.call_after_refresh(self._update_log)
 
     def on_mount(self) -> None:
         self.query_one("#banner", Static).update(_banner_text(WOLF_HEADER))
@@ -142,6 +241,7 @@ class MonitorApp(App[None]):
 
     def _refresh(self) -> None:
         status = load_status(self._run_directory)
+        self._status = status
         self._update_info(status)
         if not self._auto_expand_done:
             running = next((stage.name for stage in status.stages if stage.status == "running"), None)
@@ -149,6 +249,41 @@ class MonitorApp(App[None]):
                 self._expanded_stage = running
                 self._auto_expand_done = True
         self._update_tree(status)
+        self._update_processes(status)
+        self.call_after_refresh(self._update_log)
+
+    def _update_processes(self, status: RunStatus) -> None:
+        """The run's processes (PID, tool, stage, elapsed, RSS, state)
+        under the stage table; empty when there are none to show."""
+        from rich.console import Group
+        from rich.text import Text
+
+        table = _process_table(status)
+        widget = self.query_one("#processes", Static)
+        widget.display = table is not None
+        if table is not None:
+            widget.update(Group(Text("Processes", style="bold cyan"), table))
+
+    def _update_log(self) -> None:
+        """The tail of the run's current log, as many lines as fit the
+        panel, following the log link to each new session's log."""
+        from rich.text import Text
+
+        widget = self.query_one("#log", Static)
+        log = None
+        if self._status is not None:
+            try:
+                log = get_backend(self._status.backend).latest_log(self._run_directory)
+            except (ValueError, AttributeError, OSError):
+                log = None
+        if log is None:
+            widget.border_title = "Log"
+            widget.update(Text("No log yet.", style="dim"))
+            return
+        widget.border_title = _log_title(self._run_directory, log)
+        lines = tail_lines(log, max(widget.content_size.height, 1))
+        # Tool logs carry ANSI colours; never Rich markup.
+        widget.update(Text.from_ansi("\n".join(lines), no_wrap=True, overflow="ellipsis"))
 
     def _update_info(self, status: RunStatus) -> None:
         from rich.console import Group
@@ -170,6 +305,8 @@ class MonitorApp(App[None]):
         lines.extend(kv(label, value) for label, value in elapsed_fields(status))
         if status.failed_stage:
             lines.append(kv("Failed stage", status.failed_stage))
+        if status.killed_stage:
+            lines.append(kv("Killed", termination_text(status) or status.killed_stage))
         if status.stalled_stage:
             lines.append(kv(
                 "Stalled stage",
@@ -189,9 +326,11 @@ class MonitorApp(App[None]):
         backend = get_backend(status.backend)
         cursor_target: Optional[TreeNode] = None
         for stage in status.stages:
+            if self._hide_skipped and stage.status == "skipped":
+                continue
             cells = _stage_row_cells(stage, qor_by_stage, active_stage_elapsed)
             style = {
-                "complete": "green", "running": "yellow", "failed": "red",
+                "complete": "green", "running": "yellow", "failed": "red", "killed": "red",
             }.get(stage.status, "")
             node = tree.root.add(_row_text(cells, style=style), data=stage.name, allow_expand=True)
             if stage.name == cursor_stage:
@@ -203,6 +342,8 @@ class MonitorApp(App[None]):
                 except (ValueError, AttributeError, OSError):
                     detail = ()
                 for label, state, elapsed in detail:
+                    if self._hide_skipped and state == "skipped":
+                        continue
                     node.add_leaf(_step_row_text(label, state, elapsed))
             else:
                 node.collapse()
