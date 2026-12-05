@@ -3,6 +3,38 @@
 All notable user-visible changes to the installed `wolf` CLI and its bundled
 shell/flow files are listed here, newest first.
 
+## 0.1.12
+
+- A stage rerun in the same run directory (`wolf run -from cts ...` after
+  a killed cts) now shows `running` from its own attempt's start, not
+  `complete`, in `wolf status`, `wolf monitor` and `wolf snapshot`.
+  Earlier stages keep their history, the run's wall-clock elapsed keeps
+  the original start, and `wolf status --json` numbers the stage's
+  `attempt`. WOLF now reads Flowtool's per-stage `flow.status.d/` files,
+  where a running or killed stage's records live.
+- The run status is `running` while a stage runs (it was
+  `partial/incomplete`).
+- `wolf run` records its own PID and each flowtool's, with exit status
+  or signal and the cgroup's OOM-kill count, in the run directory's
+  `wolf.processes`; the bundled Cadence flow adds each Innovus/Genus
+  session's PID and log.
+- A stage whose process is gone without a normal finish is `killed`
+  (run status `killed`) when WOLF can tell how: a recorded signal, an
+  `Exiting on SIG...` line in its log, a new OOM kill counted in the
+  cgroup, or a recorded tool session that never ended normally.
+  Otherwise it stays `stalled`. Either way its elapsed time and the
+  run's wall clock stop at its last log write, and the "Activity:
+  Running flows" line is dropped. `wolf status --json` and
+  `wolf snapshot --json` gain `run.processes`, `run.killed_stage` and a
+  stage's `termination` (tool, pid, signal, cause, ended).
+- `wolf status` shows a Processes table (PID, tool, stage, elapsed,
+  RSS, state) and a "Killed" line naming the process, signal and time.
+- `wolf monitor` shows the same Processes table below the stages and a
+  boxed tail of the run's current log (`flow.latest.log`, followed as it
+  moves to each new session's log), as many lines as fit the window.
+  `s` (shown in the footer, and in the `ctrl+p` palette) hides or shows
+  skipped stages and steps.
+
 ## 0.1.11
 
 - `wolf status`, `wolf monitor`, `wolf status --watch`: a running stage's

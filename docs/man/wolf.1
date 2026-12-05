@@ -420,7 +420,41 @@ that records no stage start times shows only
 For a cadence-flowtool flow, members a run's feature conditions leave out
 are not waited for, and flows a stage starts with
 .B schedule_flow
-(report flows) count under the step that scheduled them.
+(report flows) count under the step that scheduled them. A stage rerun in
+the same run directory (Flowtool's
+.BI flow.status.d/ stage _ N )
+reports only its latest attempt, numbered
+.BR attempt ;
+earlier stages keep their history. The run is
+.B running
+while a stage runs.
+.IP
+A stage still marked running with no process left in the run directory is
+.B killed
+when WOLF knows how its process ended (a signal or OOM kill recorded in
+.BR wolf.processes ,
+an
+.B Exiting on SIG...
+line in its log, or a recorded tool session gone without a normal end), and
+.B stalled
+otherwise; its elapsed time stops at its last log write, and the
+.B Activity
+line is dropped. A
+.B Processes
+table lists the run's processes: PID, tool, stage, elapsed, RSS and state
+.RB ( running ,
+.BR exited ,
+.BR failed ,
+or
+.B killed
+with the signal and
+.B OOM kill
+when known).
+.B wolf run
+records its own PID and each flowtool's, with exit status or signal, in the
+run directory's
+.BR wolf.processes ;
+the bundled Cadence flow adds each Innovus/Genus session's PID.
 .TP
 .BI "wolf status --run " "path"
 Show status for an explicit run directory or active-environment run ID.
@@ -436,6 +470,25 @@ or the sum of stage times when it is
 .BR sum-of-stages ;
 .B run.stage_seconds
 is always the sum.
+.B run.processes
+lists the run's processes
+.RB ( pid ,
+.BR tool ,
+.BR stage ,
+.BR state ,
+.BR started ,
+.BR ended ,
+.BR exit_code ,
+.BR signal ,
+.B cause
+.RB ( oom-kill ),
+.BR rss_gib ),
+.B run.killed_stage
+names a killed stage, and a stage carries
+.B attempt
+(rerun stages) and
+.B termination
+(killed stages: tool, pid, signal, cause, ended).
 .TP
 .B wolf status --watch
 Auto-refresh in place until the run finishes or completes/fails, with a live
@@ -548,7 +601,20 @@ when the backend has them), but with arrow-key navigation into any stage's
 own expanded step detail, not just whichever one is currently running.
 Highlight a stage and press enter to expand or collapse it; only one
 stage's detail is ever shown at a time. The currently running stage is
-expanded automatically on startup.
+expanded automatically on startup. Below the stages, a
+.B Processes
+table (as in
+.BR "wolf status" )
+and a boxed tail of the run's current log
+.RB ( flow.latest.log
+for cadence-flowtool, followed as it moves to each new session's log),
+as many lines as fit the window. Press
+.B s
+(also in the command palette,
+.BR ctrl+p )
+to hide or show skipped stages and steps;
+.B q
+quits.
 .TP
 .BI "wolf monitor --run " "path"
 Monitor an explicit run directory or active-environment run ID.

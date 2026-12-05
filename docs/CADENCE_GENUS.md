@@ -981,6 +981,34 @@ chain was originally `a or b or c`, which silently treats a genuine
 `0.0`-second duration as falsy and skips straight to the next fallback
 -- fixed to check each source with `is not None` instead.
 
+### Per-stage status files, reruns, and killed sessions
+
+Flowtool writes a running stage's records to `flow.status.d/<stage>` and
+copies them into `flow.status` only when the stage finishes. Status
+readers merge both, so a running stage (or one whose session was killed
+before Flowtool could copy its records) is read from its own file. A
+rerun in the same run directory (`wolf run -from cts ...` after a failed
+or killed cts) gets a file of its own, `flow.status.d/cts_1`, then
+`cts_2`, ... The stage then reports only its latest attempt: records
+from before that attempt started are left out, the stage's start is the
+attempt's (`wolf status --json`: `attempt: 2`), and earlier stages keep
+their history. A tool session's own database-loading pre-steps
+(`activate_views`, `init_mcpu`) are recorded under the stage but are not
+flow members: they mark the stage started, never complete.
+
+`wolf run` records its own PID and each flowtool invocation's in the
+run directory's `wolf.processes` (`start|<time>|<pid>|<role>|<stage>|...`
+and `exit|...|code=<N>` or `signal=<NAME>`), with the cgroup's OOM-kill
+count at start and exit. `presentation.tcl`'s step wrapper adds a
+`start` line for each Innovus/Genus session the first time one of its
+steps reports, with the session's log. A session gone without an exit
+record is `exited` when its log ends normally (`--- Ending "Innovus"`,
+`Normal exit.`) or its flowtool exited 0, and `killed` otherwise, with
+the signal from an `Exiting on SIG...` line in its own or its flowtool's
+log and `oom-kill` when the cgroup counted a new OOM kill. For a run
+started before `wolf.processes` existed, a stage whose flowtool log
+reports a signal is `killed`; without such evidence it is `stalled`.
+
 ### QoR (area/timing/power) by stage
 
 Genus already writes its own real, stable QoR reports to

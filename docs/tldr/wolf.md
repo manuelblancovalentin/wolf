@@ -177,6 +177,10 @@
 
 `wolf monitor`
 
+- In `wolf monitor`, hide or show skipped stages and steps (also in the `ctrl+p` palette):
+
+`s`
+
 - Assemble a read-only snapshot of one run (identity, config, inputs, every
   planned stage/step with status and real output files) -- stdout only,
   redirect it yourself:
