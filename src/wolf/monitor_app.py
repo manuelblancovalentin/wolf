@@ -123,6 +123,14 @@ def _step_row_text(cells, state: str, widths) -> Text:
     return text
 
 
+class Banner(Static):
+    """The WOLF banner, cut to its own width -- which is less than the
+    window's while the screen has a scrollbar."""
+
+    def on_resize(self, event) -> None:
+        self.update(fitted_banner(WOLF_HEADER, event.size.width))
+
+
 class MonitorApp(App[None]):
     """`wolf monitor` -- a banner, the run's fields, a tree-table of
     stages (each expandable into its steps), the run's processes and a
@@ -130,7 +138,7 @@ class MonitorApp(App[None]):
 
     CSS = """
     Screen { background: $surface; }
-    #banner { height: auto; }
+    #banner { height: auto; text-wrap: nowrap; text-overflow: clip; }
     #info { height: auto; padding: 0 1; }
     #stages-pane, #processes, #log {
         margin: 0 1; padding: 0 1;
@@ -145,6 +153,9 @@ class MonitorApp(App[None]):
     #stages-pane.fill #stages { height: 1fr; }
     """
     TITLE = "WOLF monitor"
+    # Focus is given in on_mount, without scrolling a short window down
+    # to the focused widget.
+    AUTO_FOCUS = None
     BINDINGS = [
         Binding("q", "quit", "Quit"),
         *(Binding(key, f"toggle_pane('{name}')", label) for name, _, key, label, _ in _PANES),
@@ -174,7 +185,7 @@ class MonitorApp(App[None]):
 
     def compose(self) -> ComposeResult:
         yield Header()
-        yield Static(id="banner")
+        yield Banner(fitted_banner(WOLF_HEADER, self.size.width), id="banner")
         yield Static(id="info")
         with Vertical(id="stages-pane"):
             yield Static(id="columns-header")
@@ -268,7 +279,6 @@ class MonitorApp(App[None]):
         fill = "log" in self._hidden
         pane.set_class(fill, "fill")
         tree.styles.max_height = None if fill else max(int(self.size.height * 0.5), 5)
-        self.query_one("#banner", Static).update(fitted_banner(WOLF_HEADER, self.size.width))
 
     def on_resize(self) -> None:
         self._apply_layout()
@@ -291,7 +301,7 @@ class MonitorApp(App[None]):
         self.watch(tree, "scroll_x", self._update_header, init=False)
         self._apply_layout()
         self._refresh()
-        tree.focus()
+        tree.focus(scroll_visible=False)
         self.set_interval(_POLL_SECONDS, self._refresh)
 
     def _update_header(self) -> None:

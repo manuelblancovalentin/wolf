@@ -3,6 +3,12 @@
 All notable user-visible changes to the installed `wolf` CLI and its bundled
 shell/flow files are listed here, newest first.
 
+## 0.1.14
+
+- `wolf monitor`: the banner no longer wraps when the window is too
+  short for every pane and the screen has a scrollbar, and such a window
+  opens at the top instead of scrolled down to the stage table.
+
 ## 0.1.13
 
 - `wolf monitor`, `wolf status` and `wolf status --json` / `wolf snapshot

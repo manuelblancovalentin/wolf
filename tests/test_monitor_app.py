@@ -445,6 +445,40 @@ class FittedBannerTests(unittest.TestCase):
         self.assertEqual(fitted_banner(WOLF_HEADER, 30).plain, "WOLF")
 
 
+class BannerTests(unittest.TestCase):
+    def test_the_banner_keeps_its_rows_beside_a_screen_scrollbar(self):
+        async def drive(run_directory):
+            app = MonitorApp(run_directory)
+            # Too short for every pane, so the screen scrolls and the
+            # banner is narrower than the window.
+            async with app.run_test(size=(75, 24)) as pilot:
+                for _ in range(3):
+                    await pilot.pause()
+                banner = app.query_one("#banner")
+                self.assertTrue(app.screen.show_vertical_scrollbar)
+                self.assertEqual(app.screen.scroll_y, 0)
+                self.assertIs(app.focused, app.query_one("#stages", Tree))
+                self.assertLess(banner.size.width, 75)
+                self.assertEqual(banner.size.height, len(WOLF_HEADER.split("\n")))
+                self.assertEqual(
+                    {len(line) for line in str(banner.content).split("\n")}, {banner.size.width},
+                )
+                await pilot.resize_terminal(60, 60)
+                for _ in range(3):
+                    await pilot.pause()
+                self.assertEqual(
+                    {len(line) for line in str(banner.content).split("\n")}, {banner.size.width},
+                )
+
+        with tempfile.TemporaryDirectory(prefix="wolf-monitor-") as directory:
+            run_directory = Path(directory) / "demo.1"
+            run_directory.mkdir()
+            (run_directory / "wolf.resolved.yaml").write_text(
+                "schema: wolf.resolved-run/v1\nbackend:\n  name: cadence-flowtool\n", encoding="utf-8",
+            )
+            _run_async(drive(run_directory))
+
+
 class LineIndexTests(unittest.TestCase):
     def test_lines_are_indexed_as_the_file_grows(self):
         with tempfile.TemporaryDirectory() as directory:
