@@ -1,3 +1,3 @@
 """WOLF's installed Python command-line frontend."""
 
-__version__ = "0.1.12"
+__version__ = "0.1.13"

@@ -3,6 +3,28 @@
 All notable user-visible changes to the installed `wolf` CLI and its bundled
 shell/flow files are listed here, newest first.
 
+## 0.1.13
+
+- `wolf monitor`, `wolf status` and `wolf status --json` / `wolf snapshot
+  --json` show each stage's final QoR: area, setup and hold WNS/TNS and
+  failing endpoints, power and DRC violations (`stages[].qor`). The
+  columns stayed empty for implementation stages before; the figures now
+  come from Flowtool's `flow.metrics`. New columns: `Hold WNS`, `Hold
+  TNS` and `DRC`; `Viol` counts setup and hold endpoints.
+- `wolf status` shows only the QoR columns that have values, and puts
+  them in a table of their own when the terminal is too narrow.
+- `wolf monitor`:
+  - The log pane scrolls through the whole log (mouse wheel, PgUp, PgDn,
+    Home, End) and stops following while scrolled up.
+  - Enter on a stage or step opens its log, finished ones included; `l`
+    goes back to the latest log.
+  - The stage table and processes are boxed like the log.
+  - Keys `1`-`5` hide or show the banner, run fields, stages, processes
+    and log.
+  - The banner fits narrow windows with its letters whole.
+  - Columns are sized to their contents, so long stage names no longer
+    shift their row.
+
 ## 0.1.12
 
 - A stage rerun in the same run directory (`wolf run -from cts ...` after

@@ -596,25 +596,50 @@ See
 A full-screen Textual TUI for the active environment's latest run -- a
 richer sibling of
 .B wolf status --watch,
-not a replacement: the same header/stage table (with QoR columns merged in
-when the backend has them), but with arrow-key navigation into any stage's
-own expanded step detail, not just whichever one is currently running.
-Highlight a stage and press enter to expand or collapse it; only one
-stage's detail is ever shown at a time. The currently running stage is
-expanded automatically on startup. Below the stages, a
-.B Processes
-table (as in
+not a replacement. It shows a banner, the run's fields, a boxed stage
+table, a boxed table of the run's processes (as in
 .BR "wolf status" )
-and a boxed tail of the run's current log
+and a log pane.
+.IP
+The stage table has the status, elapsed time and QoR figures of every
+stage:
+.B WNS
+and
+.B TNS
+are setup,
+.B Viol
+is the failing timing endpoints (setup and hold together) and
+.B DRC
+the violation count. Highlight a stage and press enter to expand or
+collapse its steps (one stage at a time; the running one is expanded on
+startup); enter also opens that stage's log, or a step's, in the log
+pane. A step that ran in its stage's session opens the stage's log at
+the line the step begins.
+.IP
+The log pane shows the run's current log
 .RB ( flow.latest.log
-for cadence-flowtool, followed as it moves to each new session's log),
-as many lines as fit the window. Press
+for cadence-flowtool, followed as it moves to each new session's log)
+until another log is opened;
+.B l
+goes back to it. Scroll it with the mouse wheel or touchpad, or with
+.BR "PgUp" ", " "PgDn" ", " "Home" " and " "End" .
+While scrolled up it does not follow new lines;
+.B End
+or scrolling to the bottom follows again.
+.IP
+Keys
+.B 1
+to
+.B 5
+hide or show the banner, run fields, stage table, processes and log, and
+the other panes take the space.
 .B s
-(also in the command palette,
-.BR ctrl+p )
-to hide or show skipped stages and steps;
+hides or shows skipped stages and steps;
 .B q
-quits.
+quits. All are in the command palette
+.RB ( ctrl+p )
+too. A banner wider than the window loses fill at both sides, not
+letters.
 .TP
 .BI "wolf monitor --run " "path"
 Monitor an explicit run directory or active-environment run ID.

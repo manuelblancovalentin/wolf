@@ -177,6 +177,18 @@
 
 `wolf monitor`
 
+- In `wolf monitor`, open the highlighted stage's or step's log, then go back to the latest log:
+
+`enter`, `l`
+
+- In `wolf monitor`, scroll the log (mouse wheel too); `End` follows new lines again:
+
+`PgUp`, `PgDn`, `Home`, `End`
+
+- In `wolf monitor`, hide or show the banner, run fields, stages, processes or log:
+
+`1`, `2`, `3`, `4`, `5`
+
 - In `wolf monitor`, hide or show skipped stages and steps (also in the `ctrl+p` palette):
 
 `s`
