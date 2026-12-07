@@ -58,6 +58,26 @@ def _banner_text(value: str) -> Text:
     return rendered
 
 
+def fitted_banner(value: str, width: int) -> Text:
+    """`value` cut to `width` columns by trimming its fill equally on
+    both sides, so the letters stay whole and centred; a one-line title
+    when the letters themselves do not fit. A banner that already fits
+    is returned as it is."""
+    lines = value.split("\n")
+    if width >= max(len(line) for line in lines):
+        return _banner_text(value)
+    letters = [
+        (len(line) - len(line.lstrip("░")), len(line.rstrip("░")))
+        for line in lines if line.strip("░")
+    ]
+    left = min((first for first, _ in letters), default=0)
+    right = max((end for _, end in letters), default=0)
+    if width < right - left or not letters:
+        return Text("WOLF", style=f"bold {WOLF_PURPLE}", justify="center")
+    start = max(left - (width - (right - left)) // 2, 0)
+    return _banner_text("\n".join(line[start:start + width].ljust(width, "░") for line in lines))
+
+
 def header(kind: str = "wolf", section_title: Optional[str] = None) -> None:
     """Print a command-appropriate WOLF banner and optional section band."""
     console.print(_banner_text(_HEADERS.get(kind, WOLF_HEADER)), soft_wrap=True)

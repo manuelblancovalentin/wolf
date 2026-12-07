@@ -69,6 +69,14 @@ class Backend(ABC):
         watch panel omits the tree."""
         return ()
 
+    def stage_log(
+        self, run_directory: Path, stage: str, step: Optional[str] = None,
+    ) -> Optional[tuple[Path, Optional[str]]]:
+        """The log of a stage, or of one of its steps, as (file,
+        pattern of the line the step starts at in it, or None). None
+        when there is no log."""
+        return None
+
     def latest_log(self, run_directory) -> Optional[Path]:
         """The log the run is writing now (or wrote last), for `wolf
         monitor`'s log panel. None when the backend names none."""

@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 import os
 from pathlib import Path
 import subprocess
@@ -7,7 +8,9 @@ import unittest
 
 from textual.widgets import Tree
 
-from wolf.monitor_app import MonitorApp, tail_lines
+from wolf.log_view import LineIndex, LogView
+from wolf.monitor_app import MonitorApp
+from wolf.ui import WOLF_HEADER, fitted_banner
 
 
 def _run_async(coro):
@@ -271,46 +274,195 @@ class MonitorAppTests(unittest.TestCase):
             console.print(widget.content)
             return console.export_text()
 
-    def test_the_log_panel_follows_the_latest_log_and_fills_the_space(self):
+    def _syn_map_logs(self, lines: int = 500):
         self._running_syn_map()
         logs = self.run_directory / "logs"
         logs.mkdir()
-        (logs / "syn_map.log").write_text("".join(f"line {n}\n" for n in range(500)), encoding="utf-8")
+        (logs / "syn_map.log").write_text("".join(f"line {n}\n" for n in range(lines)), encoding="utf-8")
         (self.run_directory / "flow.latest.log").symlink_to("logs/syn_map.log")
+        return logs
+
+    @staticmethod
+    async def _settle(pilot):
+        for _ in range(3):
+            await pilot.pause()
+
+    def test_the_log_panel_follows_the_latest_log_and_fills_the_space(self):
+        logs = self._syn_map_logs()
 
         async def drive():
             app = MonitorApp(self.run_directory)
             async with app.run_test(size=(160, 55)) as pilot:
-                await pilot.pause()
-                await pilot.pause()
-                widget = app.query_one("#log")
-                self.assertEqual(widget.border_title, "flow.latest.log → logs/syn_map.log")
-                rendered = self._plain(app, widget).splitlines()
-                height = widget.content_size.height
-                self.assertGreater(height, 3)
-                self.assertEqual(rendered[-1].strip(), "line 499")
-                self.assertEqual(len(rendered), height)
+                await self._settle(pilot)
+                view = app.query_one("#log", LogView)
+                self.assertEqual(view.border_title, "flow.latest.log → logs/syn_map.log")
+                self.assertGreater(view.content_size.height, 3)
+                self.assertEqual(view.visible_lines()[-1], "line 499")
+                with open(logs / "syn_map.log", "a", encoding="utf-8") as handle:
+                    handle.write("line 500\n")
+                app._refresh()
+                await self._settle(pilot)
+                self.assertEqual(view.visible_lines()[-1], "line 500")
                 (logs / "syn_map.log1").write_text("new session \x1b[1;31mred\x1b[0m\n", encoding="utf-8")
                 (self.run_directory / "flow.latest.log").unlink()
                 (self.run_directory / "flow.latest.log").symlink_to("logs/syn_map.log1")
                 app._refresh()
-                await pilot.pause()
-                await pilot.pause()
-                self.assertEqual(widget.border_title, "flow.latest.log → logs/syn_map.log1")
-                self.assertEqual(self._plain(app, widget).strip(), "new session red")
+                await self._settle(pilot)
+                self.assertEqual(view.border_title, "flow.latest.log → logs/syn_map.log1")
+                self.assertEqual(view.visible_lines(), ["new session red"])
+
+        _run_async(drive())
+
+    def test_the_log_stops_following_while_scrolled_up(self):
+        logs = self._syn_map_logs()
+
+        async def drive():
+            app = MonitorApp(self.run_directory)
+            async with app.run_test(size=(160, 55)) as pilot:
+                await self._settle(pilot)
+                view = app.query_one("#log", LogView)
+                await pilot.press("pageup")
+                await self._settle(pilot)
+                self.assertFalse(view.follow)
+                self.assertIn("End: follow", view.border_subtitle)
+                shown = view.visible_lines()
+                with open(logs / "syn_map.log", "a", encoding="utf-8") as handle:
+                    handle.write("line 500\n")
+                app._refresh()
+                await self._settle(pilot)
+                self.assertEqual(view.visible_lines(), shown)
+                await pilot.press("home")
+                await self._settle(pilot)
+                self.assertEqual(view.visible_lines()[0], "line 0")
+                await pilot.press("end")
+                await self._settle(pilot)
+                self.assertTrue(view.follow)
+                self.assertEqual(view.visible_lines()[-1], "line 500")
+
+        _run_async(drive())
+
+    def test_enter_on_a_stage_or_step_opens_its_log(self):
+        logs = self._syn_map_logs()
+        (logs / "syn_generic.log").write_text(
+            "".join(f"early {n}\n" for n in range(200))
+            + "#@ Begin verbose flow_step synthesis.syn_generic.run_syn_generic\n"
+            + "".join(f"later {n}\n" for n in range(200)), encoding="utf-8",
+        )
+
+        async def drive():
+            app = MonitorApp(self.run_directory)
+            async with app.run_test(size=(160, 55)) as pilot:
+                await self._settle(pilot)
+                view = app.query_one("#log", LogView)
+                tree = app.query_one("#stages", Tree)
+                self.assertFalse(app.check_action("latest_log", ()))
+                tree.move_cursor(self._node_for(app, "syn_generic"))
+                await pilot.press("enter")
+                await self._settle(pilot)
+                self.assertEqual(view.border_title, "logs/syn_generic.log")
+                self.assertEqual(view.visible_lines()[-1], "later 199")
+                step = next(
+                    node for node in self._node_for(app, "syn_generic").children
+                    if node.data[1] == "run_syn_generic"
+                )
+                tree.move_cursor(step)
+                await pilot.press("enter")
+                await self._settle(pilot)
+                self.assertEqual(
+                    view.visible_lines()[0], "#@ Begin verbose flow_step synthesis.syn_generic.run_syn_generic",
+                )
+                app._refresh()
+                await self._settle(pilot)
+                self.assertEqual(tree.cursor_node.data, ("syn_generic", "run_syn_generic"))
+                self.assertEqual(view.border_title, "logs/syn_generic.log")
+                await pilot.press("l")
+                await self._settle(pilot)
+                self.assertEqual(view.border_title, "flow.latest.log → logs/syn_map.log")
+                self.assertEqual(view.visible_lines()[-1], "line 499")
+
+        _run_async(drive())
+
+    def test_each_pane_can_be_turned_off_and_on(self):
+        self._syn_map_logs()
+
+        async def drive():
+            app = MonitorApp(self.run_directory)
+            async with app.run_test(size=(160, 55)) as pilot:
+                await self._settle(pilot)
+                view = app.query_one("#log", LogView)
+                before = view.content_size.height
+                for key, selector in (
+                    ("1", "#banner"), ("2", "#info"), ("4", "#processes"),
+                ):
+                    await pilot.press(key)
+                    await self._settle(pilot)
+                    self.assertFalse(app.query_one(selector).display, selector)
+                self.assertGreater(view.content_size.height, before)
+                titles = [command.title for command in app.get_system_commands(app.screen)]
+                self.assertIn("Show banner", titles)
+                self.assertIn("Hide log", titles)
+                await pilot.press("5")
+                await self._settle(pilot)
+                self.assertFalse(view.display)
+                self.assertFalse(app.check_action("scroll_log", ("end",)))
+                self.assertGreater(app.query_one("#stages-pane").size.height, 30)
+                await pilot.press("5", "3")
+                await self._settle(pilot)
+                self.assertFalse(app.query_one("#stages-pane").display)
+                self.assertTrue(view.display)
+
+        _run_async(drive())
+
+    def test_the_stage_column_fits_the_longest_name(self):
+        async def drive():
+            app = MonitorApp(self.run_directory)
+            async with app.run_test(size=(160, 55)) as pilot:
+                await self._settle(pilot)
+                longest = "a_stage_with_a_much_longer_name"
+                status = app._status
+                stages = (replace(status.stages[0], name=longest), *status.stages[1:])
+                app._update_tree(replace(status, stages=stages))
+                await self._settle(pilot)
+                labels = [str(node.label) for node in self._stage_nodes(app)]
+                self.assertEqual(len({label.index("○") for label in labels}), 1)
+                header = str(app.query_one("#columns-header").content)
+                self.assertEqual(header.index("Status"), labels[0].index("○") + 2)
 
         _run_async(drive())
 
 
-class TailLinesTests(unittest.TestCase):
-    def test_the_last_lines_of_a_long_file(self):
+class FittedBannerTests(unittest.TestCase):
+    def test_the_fill_is_trimmed_around_whole_letters(self):
+        full = WOLF_HEADER.split("\n")
+        self.assertEqual(fitted_banner(WOLF_HEADER, 200).plain, WOLF_HEADER)
+        for width in (80, 50, 38):
+            lines = fitted_banner(WOLF_HEADER, width).plain.split("\n")
+            self.assertEqual({len(line) for line in lines}, {width})
+            for cut, line in zip(lines, full):
+                self.assertEqual(cut.strip("░"), line.strip("░"))
+
+    def test_a_plain_title_when_the_letters_do_not_fit(self):
+        self.assertEqual(fitted_banner(WOLF_HEADER, 30).plain, "WOLF")
+
+
+class LineIndexTests(unittest.TestCase):
+    def test_lines_are_indexed_as_the_file_grows(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "big.log"
-            path.write_text("".join(f"{n:06d} " + "x" * 90 + "\n" for n in range(20000)), encoding="utf-8")
-            lines = tail_lines(path, 3)
-            self.assertEqual([line[:6] for line in lines], ["019997", "019998", "019999"])
-            self.assertEqual(tail_lines(path, 0), [])
-            self.assertEqual(tail_lines(Path(directory) / "missing", 5), [])
+            path = Path(directory) / "a.log"
+            path.write_bytes(b"one\ntw")
+            index = LineIndex(path)
+            self.assertTrue(index.update())
+            self.assertEqual(index.lines(0, 10), ["one", "tw"])
+            with open(path, "ab") as handle:
+                handle.write(b"o\r\nthree\n")
+            self.assertTrue(index.update())
+            self.assertFalse(index.update())
+            self.assertEqual(index.lines(0, 10), ["one", "two", "three"])
+            self.assertEqual(index.lines(2, 1), ["three"])
+            self.assertEqual(index.find(r"^thr"), 2)
+            path.write_bytes(b"new\n")
+            self.assertTrue(index.update())
+            self.assertEqual(index.lines(0, 10), ["new"])
 
 
 if __name__ == "__main__":

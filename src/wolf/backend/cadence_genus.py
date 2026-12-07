@@ -1665,6 +1665,37 @@ def stage_logs(run_directory: Path, stage: str) -> list[tuple[str, str, float]]:
     return result
 
 
+def stage_log_location(
+    run_directory: Path, stage: str, step: Optional[str] = None,
+) -> Optional[tuple[Path, Optional[str]]]:
+    """(log file, line pattern) for a stage's latest session, or for one
+    step of it. A step that is a flow of its own, run in its own session
+    (`logs/<stage>.<step>.<flow>.log`), has its own log. Any other step
+    ran in the stage's session, so it is the stage's log, with the
+    pattern of the line Flowtool writes when the step begins."""
+    logs = run_directory / "logs"
+    if step:
+        own = re.compile(rf"{re.escape(stage)}\.{re.escape(step)}\..+\.log\d*")
+        found = []
+        try:
+            for entry in logs.iterdir():
+                if own.fullmatch(entry.name):
+                    found.append((entry.stat().st_mtime, entry))
+        except OSError:
+            found = []
+        if found:
+            return max(found)[1], None
+    newest = _newest_rotated(logs / f"{stage}.log") or _newest_rotated(run_directory / f"flowtool.{stage}.log")
+    if newest is None:
+        return None
+    pattern = None
+    if step:
+        pattern = (
+            rf"^#@ Begin (?:verbose )?flow_step (?:\S+\.)?{re.escape(stage)}\.{re.escape(step)}(?=\.|\s|$)"
+        )
+    return newest, pattern
+
+
 def stage_attempts(run_directory: Path) -> dict[str, tuple[int, Optional[float]]]:
     """{stage: (attempt number, unix time the attempt started)} for
     every stage Flowtool ran more than once in this run directory."""

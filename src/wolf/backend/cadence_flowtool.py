@@ -11,7 +11,7 @@ from wolf.backend.cadence_genus import (
     STAGE_ORDER, GenusInputs, _run_stage_order, genus_run_active_elapsed, genus_run_metrics,
     genus_run_stage_timestamps,
     genus_run_qor, genus_run_status, prepare_genus_inputs, rollup_stage_states, run_genus,
-    stage_attempts, stage_logs, stage_step_detail, validate_genus,
+    stage_attempts, stage_log_location, stage_logs, stage_step_detail, validate_genus,
 )
 from wolf.backend.cadence_metrics import stage_qor
 from wolf.context import ResolvedContext
@@ -147,6 +147,11 @@ class CadenceFlowtoolBackend(Backend):
         tool session's log (`logs/cts.log1`, say)."""
         link = Path(run_directory) / "flow.latest.log"
         return link if link.exists() else None
+
+    def stage_log(
+        self, run_directory, stage: str, step: Optional[str] = None,
+    ) -> Optional[tuple[Path, Optional[str]]]:
+        return stage_log_location(Path(run_directory), stage, step)
 
     def validate(
         self, context: Optional[Mapping[str, str]] = None
