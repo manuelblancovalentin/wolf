@@ -13,7 +13,37 @@ from wolf.backend.cadence_genus import (
     genus_run_qor, genus_run_status, prepare_genus_inputs, rollup_stage_states, run_genus,
     stage_attempts, stage_logs, stage_step_detail, validate_genus,
 )
+from wolf.backend.cadence_metrics import stage_qor
 from wolf.context import ResolvedContext
+
+
+# {(report kind, parsed field): (stage QoR field, factor)}
+_REPORT_FIGURES = {
+    ("area", "total_area_um2"): ("area_um2", 1.0),
+    ("timing", "worst_slack_ps"): ("setup_wns_ps", 1.0),
+    ("timing", "total_negative_slack_ps"): ("setup_tns_ps", 1.0),
+    ("timing", "failing_endpoints"): ("setup_failing_endpoints", 1.0),
+    ("power", "total_w"): ("power_mw", 1000.0),
+}
+
+
+def _stage_figures(reports: dict, metrics: dict) -> dict[str, dict[str, float]]:
+    """One set of figures per stage from its Genus reports and from
+    `flow.metrics`. A synthesis stage's reports come first (their area
+    includes net area); elsewhere Flowtool's own metrics do. Either
+    fills what the other lacks."""
+    result: dict[str, dict[str, float]] = {}
+    for stage in {*reports, *metrics}:
+        parsed = {}
+        for (kind, field), (name, factor) in _REPORT_FIGURES.items():
+            value = reports.get(stage, {}).get(kind, {}).get(field)
+            if value is not None:
+                parsed[name] = round(value * factor, 6)
+        measured = metrics.get(stage, {})
+        merged = {**measured, **parsed} if stage.startswith("syn") else {**parsed, **measured}
+        if merged:
+            result[stage] = dict(sorted(merged.items()))
+    return result
 
 
 class CadenceFlowtoolBackend(Backend):
@@ -98,6 +128,12 @@ class CadenceFlowtoolBackend(Backend):
         qor = genus_run_qor(Path(run_directory))
         if qor:
             metrics["cadence.qor_by_stage"] = qor
+        # Same internal convention as above: each stage's final figures.
+        figures = _stage_figures(
+            qor, stage_qor(Path(run_directory), {stage: start for stage, (_, start) in attempts.items()}),
+        )
+        if figures:
+            metrics["stage_qor"] = figures
         return metrics
 
     def stage_step_detail(self, run_directory, stage: str):

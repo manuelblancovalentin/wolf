@@ -321,3 +321,127 @@ def extract_block_areas(run_directory: Path) -> dict[str, dict[str, Any]]:
         kept = rows[:MAX_BLOCK_ROWS]
         result[stage_node["name"]] = {"rows": kept, "truncated": len(latest) - len(kept)}
     return result
+
+
+# The final per-stage QoR headline `wolf status`, `wolf snapshot` and
+# `wolf monitor` show for each stage: {Cadence metric name: (field,
+# quantity)}. Only the untagged (design-wide) value of each is read.
+_STAGE_QOR_FIELDS: dict[str, tuple[str, str]] = {
+    "design.area": ("area_um2", "area"),
+    "timing.setup.wns": ("setup_wns_ps", "time"),
+    "timing.setup.tns": ("setup_tns_ps", "time"),
+    "timing.setup.feps": ("setup_failing_endpoints", "count"),
+    "timing.hold.wns": ("hold_wns_ps", "time"),
+    "timing.hold.tns": ("hold_tns_ps", "time"),
+    "timing.hold.feps": ("hold_failing_endpoints", "count"),
+    "power": ("power_mw", "power"),
+    "check.drc": ("drc_violations", "count"),
+    "route.drc": ("drc_violations", "count"),
+}
+# {quantity: {unit: factor to the field's own unit}}; a value in a unit
+# not listed here is left out rather than guessed.
+_UNIT_FACTORS: dict[str, dict[Optional[str], float]] = {
+    "time": {"ns": 1000.0, "ps": 1.0, "us": 1e6, "s": 1e12},
+    "area": {"um^2": 1.0, "um2": 1.0, "mm^2": 1e6, "mm2": 1e6},
+    "power": {"mW": 1.0, "W": 1000.0, "uW": 1e-3, "nW": 1e-6},
+    "count": {None: 1.0},
+}
+# The unit Cadence reports each quantity in when neither the value nor
+# the file's metric catalog names one.
+_DEFAULT_UNITS: dict[str, Optional[str]] = {"time": "ns", "area": "um^2", "power": "mW", "count": None}
+
+# {file: (signature, {(stage, field): (end time, value)})} -- each
+# flow.metrics file is several megabytes and only changes when a stage
+# or step ends, so it is read again only when it changed.
+_STAGE_QOR_CACHE: dict[Path, tuple[tuple[float, int], dict[tuple[str, str], tuple[float, float]]]] = {}
+
+
+def _stage_qor_entries(path: Path) -> dict[tuple[str, str], tuple[float, float]]:
+    try:
+        stat = path.stat()
+    except OSError:
+        return {}
+    signature = (stat.st_mtime, stat.st_size)
+    cached = _STAGE_QOR_CACHE.get(path)
+    if cached is not None and cached[0] == signature:
+        return cached[1]
+    try:
+        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+        return {}
+    entries: dict[tuple[str, str], tuple[float, float]] = {}
+    if isinstance(data, dict):
+        units = {
+            entry.get("metric"): entry.get("units")
+            for entry in data.get("metric_cfgs", []) or []
+            if isinstance(entry, dict) and isinstance(entry.get("metric"), str)
+        }
+        stack = [node for node in data.get("snapshots", []) or [] if isinstance(node, dict)]
+        while stack:
+            node = stack.pop()
+            stack.extend(child for child in node.get("snapshots", []) or [] if isinstance(child, dict))
+            node_path = node.get("path")
+            if not isinstance(node_path, str) or not node_path:
+                continue
+            stage = node_path.split("/", 1)[0]
+            ended = node.get("real_end", node.get("real_start"))
+            if not isinstance(ended, (int, float)) or isinstance(ended, bool):
+                continue
+            for entry in node.get("metrics", []) or []:
+                if not isinstance(entry, dict) or entry.get("inherited"):
+                    continue
+                mapped = _STAGE_QOR_FIELDS.get(entry.get("name"))
+                if mapped is None:
+                    continue
+                field, quantity = mapped
+                parsed = parse_metric_value(entry.get("value"))
+                if parsed is None:
+                    continue
+                value, unit = parsed
+                if quantity != "count":
+                    unit = unit or units.get(entry.get("name")) or _DEFAULT_UNITS[quantity]
+                else:
+                    unit = None
+                factor = _UNIT_FACTORS[quantity].get(unit)
+                if factor is None:
+                    continue
+                key = (stage, field)
+                if key not in entries or float(ended) >= entries[key][0]:
+                    entries[key] = (float(ended), round(value * factor, 6) + 0.0)
+    _STAGE_QOR_CACHE[path] = (signature, entries)
+    return entries
+
+
+def stage_qor(
+    run_directory: Path, attempt_starts: Optional[dict[str, Optional[float]]] = None,
+) -> dict[str, dict[str, float]]:
+    """{stage: {field: value}} -- each stage's final area (um²), setup
+    and hold WNS/TNS (ps) and failing endpoints, power (mW) and DRC
+    violation count, from the run's `flow.metrics` and the per-stage
+    copies Flowtool keeps in `flow.metrics.d/` (each a whole tree as of
+    the end of one stage or scheduled flow; the newest has stages the
+    main file does not yet).
+
+    A stage's value is the one its latest step reported: the stage's
+    report flow when it ran one, otherwise its last summary. Values a
+    step only carries over from an earlier one (`inherited`) are
+    skipped. `attempt_starts` ({stage: unix time}) leaves out values an
+    earlier attempt of a rerun stage reported."""
+    files = [run_directory / "flow.metrics"]
+    directory = run_directory / "flow.metrics.d"
+    try:
+        files.extend(sorted(entry for entry in directory.iterdir() if entry.is_file()))
+    except OSError:
+        pass
+    latest: dict[tuple[str, str], tuple[float, float]] = {}
+    for path in files:
+        for key, (ended, value) in _stage_qor_entries(path).items():
+            if key not in latest or ended >= latest[key][0]:
+                latest[key] = (ended, value)
+    result: dict[str, dict[str, float]] = {}
+    for (stage, field), (ended, value) in latest.items():
+        start = (attempt_starts or {}).get(stage)
+        if start is not None and ended < start:
+            continue
+        result.setdefault(stage, {})[field] = value
+    return {stage: dict(sorted(fields.items())) for stage, fields in result.items()}

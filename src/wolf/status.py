@@ -28,6 +28,9 @@ class StageResult:
     # For a "killed" stage: what is known about how its process ended
     # (see `_termination`).
     termination: dict[str, Any] | None = None
+    # The stage's final area (um²), setup/hold WNS and TNS (ps) and
+    # failing endpoints, power (mW) and DRC violations, where reported.
+    qor: dict[str, float] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         result: dict[str, Any] = {"name": self.name, "status": self.status}
@@ -40,6 +43,11 @@ class StageResult:
         if self.termination is not None:
             result["termination"] = {
                 key: value for key, value in self.termination.items() if key != "ended_unix"
+            }
+        if self.qor:
+            result["qor"] = {
+                name: int(value) if name.endswith(("_endpoints", "_violations")) else value
+                for name, value in self.qor.items()
             }
         return result
 
@@ -286,6 +294,13 @@ def load_status(run_directory: Path, *, backend_hint: str | None = None) -> RunS
                     elapsed_seconds=elapsed, termination=termination,
                 ))
             stages = tuple(settled)
+
+    stage_figures = metrics.pop("stage_qor", {})
+    if isinstance(stage_figures, dict) and stage_figures:
+        stages = tuple(
+            replace(stage, qor=stage_figures[stage.name]) if stage.name in stage_figures else stage
+            for stage in stages
+        )
 
     if not stages:
         state = "not started"
@@ -582,54 +597,95 @@ def termination_text(status: RunStatus) -> str | None:
     return text
 
 
+QOR_HEADERS = (
+    "Area (mm²)", "WNS (ps)", "TNS (ps)", "Hold WNS", "Hold TNS", "Viol", "DRC", "Power (mW)",
+)
+
+
+def qor_cells(qor: dict[str, float] | None) -> tuple[str, ...]:
+    """One cell per `QOR_HEADERS` column, "-" for what the stage did not
+    report. WNS and TNS are setup; "Viol" is the failing timing
+    endpoints, setup and hold together."""
+    qor = qor or {}
+
+    def shown(name: str, template: str = "{:.10g}", scale: float = 1.0) -> str:
+        return template.format(qor[name] * scale) if name in qor else "-"
+
+    endpoints = [qor[name] for name in ("setup_failing_endpoints", "hold_failing_endpoints") if name in qor]
+    return (
+        shown("area_um2", "{:.2f}", 1e-6),
+        shown("setup_wns_ps"), shown("setup_tns_ps"), shown("hold_wns_ps"), shown("hold_tns_ps"),
+        str(int(sum(endpoints))) if endpoints else "-",
+        shown("drc_violations", "{:.0f}"),
+        shown("power_mw", "{:.1f}"),
+    )
+
+
+class _StagesTable:
+    """The stage table with its QoR columns beside Status and Elapsed,
+    or below them as a table of their own where the terminal is too
+    narrow for both side by side."""
+
+    def __init__(self, status: RunStatus, *, spin: bool, active_stage_elapsed: float | None):
+        self.status = status
+        self.spin = spin
+        self.active_stage_elapsed = active_stage_elapsed
+
+    def _table(self, stages, *, progress: bool, qor: Sequence[int]):
+        from rich.table import Table
+
+        table = Table(show_header=True, header_style="bold cyan", box=None, pad_edge=False)
+        table.add_column("Stage", no_wrap=True)
+        if progress:
+            table.add_column("Status", no_wrap=True)
+            table.add_column("Elapsed", justify="right", no_wrap=True)
+        for column in qor:
+            table.add_column(QOR_HEADERS[column], justify="right")
+        for stage in stages:
+            row = [stage.name]
+            if progress:
+                if self.spin and stage.status == "running" and self.active_stage_elapsed is not None:
+                    elapsed_cell = _live_elapsed_text(self.active_stage_elapsed)
+                else:
+                    elapsed_cell = _format_elapsed(stage.elapsed_seconds)
+                row.extend([_status_cell(stage.status, spin=self.spin), elapsed_cell])
+            cells = qor_cells(stage.qor)
+            row.extend(cells[column] for column in qor)
+            table.add_row(*row)
+        return table
+
+    def __rich_console__(self, console, options):
+        from rich.measure import Measurement
+        from rich.text import Text
+
+        with_figures = [stage for stage in self.status.stages if stage.qor]
+        # Only the columns some stage has a value for.
+        reported = [qor_cells(stage.qor) for stage in with_figures]
+        columns = [
+            number for number in range(len(QOR_HEADERS))
+            if any(cells[number] != "-" for cells in reported)
+        ]
+        combined = self._table(self.status.stages, progress=True, qor=columns)
+        needed = Measurement.get(console, options.update(max_width=10000), combined).maximum
+        if not columns or needed <= options.max_width:
+            yield combined
+            return
+        yield self._table(self.status.stages, progress=True, qor=())
+        yield Text("")
+        yield self._table(with_figures, progress=False, qor=columns)
+
+
 def _stages_table(
     status: RunStatus, *, spin: bool = False, active_stage_elapsed: float | None = None,
 ):
-    """One row per stage -- Status/Elapsed, plus real QoR columns
-    (Area/WNS/TNS/Viol/Power straight from Genus's own area/timing/
-    power reports, see cadence_genus.genus_run_qor) merged in whenever
-    the backend has any "cadence.qor_by_stage" data at all. QoR is the
-    same per-stage granularity as Status/Elapsed, so a separate table
-    repeating the same row labels was just duplication; a stage with
-    no QoR of its own yet (not reached, or no report for that one kind
-    yet) simply shows "-" in those columns, same convention as Elapsed.
+    """One row per stage -- Status/Elapsed, plus the QoR columns (see
+    `qor_cells`) once any stage has figures; a stage without a figure
+    shows "-", as Elapsed does.
 
     Shared by `render_human` (spin=False, a static snapshot) and
     `render_live` (spin=True, with a live spinner and a blinking
     elapsed time on the actively running stage)."""
-    from rich.table import Table
-
-    qor_by_stage = status.metrics.get("cadence.qor_by_stage") or {}
-    table = Table(show_header=True, header_style="bold cyan", box=None, pad_edge=False)
-    table.add_column("Stage")
-    table.add_column("Status")
-    table.add_column("Elapsed", justify="right")
-    if qor_by_stage:
-        table.add_column("Area (mm²)", justify="right")
-        table.add_column("WNS (ps)", justify="right")
-        table.add_column("TNS (ps)", justify="right")
-        table.add_column("Viol", justify="right")
-        table.add_column("Power (mW)", justify="right")
-    for stage in status.stages:
-        if spin and stage.status == "running" and active_stage_elapsed is not None:
-            elapsed_cell = _live_elapsed_text(active_stage_elapsed)
-        else:
-            elapsed_cell = _format_elapsed(stage.elapsed_seconds)
-        row = [stage.name, _status_cell(stage.status, spin=spin), elapsed_cell]
-        if qor_by_stage:
-            kinds = qor_by_stage.get(stage.name, {})
-            area = kinds.get("area", {})
-            timing = kinds.get("timing", {})
-            power = kinds.get("power", {})
-            row.extend([
-                f"{area['total_area_um2'] / 1e6:.2f}" if "total_area_um2" in area else "-",
-                f"{timing['worst_slack_ps']:g}" if "worst_slack_ps" in timing else "-",
-                f"{timing['total_negative_slack_ps']:g}" if "total_negative_slack_ps" in timing else "-",
-                f"{int(timing['failing_endpoints'])}" if "failing_endpoints" in timing else "-",
-                f"{power['total_w'] * 1000:.1f}" if "total_w" in power else "-",
-            ])
-        table.add_row(*row)
-    return table
+    return _StagesTable(status, spin=spin, active_stage_elapsed=active_stage_elapsed)
 
 
 def _build_renderable(status: RunStatus):

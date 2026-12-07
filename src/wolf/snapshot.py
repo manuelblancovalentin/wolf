@@ -393,6 +393,7 @@ def build_snapshot(
             "steps": steps,
             "scheduled_flows": _scheduled_flows(run_directory, identity.backend, name),
             "metrics": headline_metrics.get(name, []),
+            **({"qor": status_stage.as_dict()["qor"]} if status_stage is not None and status_stage.qor else {}),
             **({"termination": {
                 key: value for key, value in termination.items() if key != "ended_unix"
             }} if termination else {}),
