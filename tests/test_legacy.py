@@ -13,7 +13,7 @@ import yaml
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-WOLF_INIT = REPO_ROOT / "bin" / "wolf.init.sh"
+WOLF_ENV = REPO_ROOT / "bin" / "wolf.env"
 WOLF_RUN = REPO_ROOT / "bin" / "wolf.run"
 
 
@@ -479,8 +479,8 @@ sys.exit(exit_code)
 class LegacyEnvironmentAndProcessTests(TemporaryWolfHome):
     def test_characterization_environment_creation_writes_metadata(self):
         result = self.shell(
-            f"source {shlex.quote(str(WOLF_INIT))}\n"
-            "wolf env create --name demo\n"
+            f"source {shlex.quote(str(WOLF_ENV))}\n"
+            "_wolf_env create --name demo\n"
         )
         self.assertEqual(result.returncode, 0, msg=result.stderr)
 
@@ -492,10 +492,10 @@ class LegacyEnvironmentAndProcessTests(TemporaryWolfHome):
 
     def test_characterization_environment_stores_variables(self):
         result = self.shell(
-            f"source {shlex.quote(str(WOLF_INIT))}\n"
-            "wolf env create --name demo\n"
-            "wolf activate demo\n"
-            "wolf set TEST_VALUE stored\n"
+            f"source {shlex.quote(str(WOLF_ENV))}\n"
+            "_wolf_env create --name demo\n"
+            "_wolf_env activate demo\n"
+            "_wolf_env set demo TEST_VALUE stored\n"
         )
         self.assertEqual(result.returncode, 0, msg=result.stderr)
         vars_file = self.home / ".wolf" / "envs" / "demo" / "vars.env"
@@ -516,7 +516,7 @@ class LegacyEnvironmentAndProcessTests(TemporaryWolfHome):
             )
         )
         result = self.shell(
-            f"source {shlex.quote(str(WOLF_INIT))}\n"
+            f"source {shlex.quote(str(WOLF_ENV))}\n"
             "_wolf_env history demo\n"
         )
         self.assertEqual(result.returncode, 0, msg=result.stderr)
@@ -526,11 +526,11 @@ class LegacyEnvironmentAndProcessTests(TemporaryWolfHome):
 
     def test_regression_unset_command_removes_stored_variable(self):
         result = self.shell(
-            f"source {shlex.quote(str(WOLF_INIT))}\n"
-            "wolf env create --name demo\n"
-            "wolf activate demo\n"
-            "wolf set TEST_VALUE stored\n"
-            "wolf unset TEST_VALUE\n"
+            f"source {shlex.quote(str(WOLF_ENV))}\n"
+            "_wolf_env create --name demo\n"
+            "_wolf_env activate demo\n"
+            "_wolf_env set demo TEST_VALUE stored\n"
+            "_wolf_env unset demo TEST_VALUE\n"
         )
         self.assertEqual(result.returncode, 0, msg=result.stderr)
         vars_file = self.home / ".wolf" / "envs" / "demo" / "vars.env"
@@ -540,7 +540,7 @@ class LegacyEnvironmentAndProcessTests(TemporaryWolfHome):
         env_dir = self.home / ".wolf" / "envs" / "demo"
         env_dir.mkdir(parents=True)
         result = self.shell(
-            f"source {shlex.quote(str(WOLF_INIT))}\n"
+            f"source {shlex.quote(str(WOLF_ENV))}\n"
             "export WOLF_ENV_NAME=demo\n"
             f"export WOLF_ENV_DIR={shlex.quote(str(env_dir))}\n"
             "unset PROCESS\n"
@@ -554,9 +554,9 @@ class LegacyEnvironmentAndProcessTests(TemporaryWolfHome):
         project = self.root / "project"
         setup_file = project / "inputs" / "env" / "design" / "setup.design.template.yaml"
         script = f"""
-            source {shlex.quote(str(WOLF_INIT))}
-            wolf env create --name demo
-            wolf activate demo
+            source {shlex.quote(str(WOLF_ENV))}
+            _wolf_env create --name demo
+            _wolf_env activate demo
             export PROCESS=no_templates
             export DESIGN_NAME=design
             export PROJ_DIR={shlex.quote(str(project))}
@@ -572,28 +572,29 @@ class LegacyEnvironmentAndProcessTests(TemporaryWolfHome):
         self.assertTrue(setup_file.is_file())
         self.assertNotIn("marker", setup_file.read_text())
 
-    def test_regression_process_creation_uses_committed_template(self):
-        result = self.shell(
-            f"source {shlex.quote(str(WOLF_INIT))}\n"
-            "_wolf_process create --name tsmc65\n"
+    def test_site_templates_are_used_only_from_the_configured_directory(self):
+        site = self.root / "site-templates"
+        (site / "demoproc").mkdir(parents=True)
+        (site / "demoproc" / "demoproc.constraints.template.sdc").write_text(
+            "# from the site template\n"
         )
-        self.assertEqual(
-            result.returncode,
-            0,
-            msg=f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}",
-        )
-        process_dir = self.home / ".wolf" / "config" / "tsmc65"
-        self.assertTrue(process_dir.is_dir())
-        self.assertTrue(list(process_dir.glob("tsmc65.*.bucket.csh")))
-        self.assertNotIn("Invalid installation", result.stdout + result.stderr)
 
-    def test_regression_unknown_technode_returns_failure_without_creation(self):
-        result = self.shell(
-            f"source {shlex.quote(str(WOLF_INIT))}\n"
-            "_wolf_process create --name not_a_technode\n"
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse((self.home / ".wolf" / "config" / "not_a_technode").exists())
+        def scaffold(project, extra_env=None):
+            script = f"""
+                source {shlex.quote(str(WOLF_ENV))}
+                _wolf_env create --name demo
+                _wolf_env activate demo
+                export PROCESS=demoproc DESIGN_NAME=design METAL_STACK=test_stack VTHS=rvt
+                export PROJ_DIR={shlex.quote(str(project))}
+                _wolf_env auto-setup -y
+            """
+            self.shell(textwrap.dedent(script), extra_env=extra_env)
+            return project / "inputs" / "constraints" / "design.constraints.sdc"
+
+        bundled_only = scaffold(self.root / "plain")
+        self.assertNotIn("from the site template", bundled_only.read_text())
+        from_site = scaffold(self.root / "sited", {"WOLF_TEMPLATES_DIR": str(site)})
+        self.assertIn("from the site template", from_site.read_text())
 
 
 if __name__ == "__main__":
