@@ -28,7 +28,7 @@ class MixedLanguagePackageTests(unittest.TestCase):
         self.patch.start()
         self._manifest("pdk", "asap7", "pdk-rev", {"technology": {"name": "asap7"}})
         self._manifest("flow", "orfs", "flow-rev", {"flow": {"name": "orfs", "backend": "orfs"}})
-        self.design = self.state / "packages" / "rtl" / "ibex-fabulous-mvp" / "rtl-rev" / "source"
+        self.design = self.state / "packages" / "rtl" / "ibex-mixed" / "rtl-rev" / "source"
         self._mixed_design()
 
     def tearDown(self):
@@ -66,7 +66,7 @@ class MixedLanguagePackageTests(unittest.TestCase):
         for name, text in files.items():
             (self.design / "manifests" / name).write_text(text, encoding="utf-8")
         (self.design / "manifest.toml").write_text(
-            'schema_version = 1\nname = "ibex-fabulous-mvp-rtl"\ntop = "ESP_ASIC_TOP"\n'
+            'schema_version = 1\nname = "ibex-mixed-rtl"\ntop = "SOC_TOP"\n'
             'vhdl_standard = "93"\nvhdl_packages = "manifests/vhdl-packages.flist"\n'
             'vhdl_sources = "manifests/vhdl-sources.flist"\nverilog_sources = "manifests/verilog-sources.flist"\n'
             'fabulous_library_sources = "manifests/fabulous-verilog-sources.flist"\n'
@@ -76,12 +76,12 @@ class MixedLanguagePackageTests(unittest.TestCase):
         for path in (self.design / "pkg.vhd", self.design / "impl.vhd", self.design / "fab.v", self.design / "work.sv"):
             sums.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  ./{path.relative_to(self.design)}")
         (self.design / "SHA256SUMS").write_text("\n".join(sums) + "\n", encoding="utf-8")
-        self._manifest("rtl", "ibex-fabulous-mvp", "rtl-rev", {"design": {
-            "name": "ibex-fabulous-mvp", "top": "ESP_ASIC_TOP", "checksums": "SHA256SUMS",
+        self._manifest("rtl", "ibex-mixed", "rtl-rev", {"design": {
+            "name": "ibex-mixed", "top": "SOC_TOP", "checksums": "SHA256SUMS",
             "manifests": {"package": "manifest.toml"},
         }})
         (self.env_dir / "wolf.yaml").write_text(
-            "schema: wolf.environment/v1\nname: mixed\ndesign:\n  package: rtl/ibex-fabulous-mvp\n"
+            "schema: wolf.environment/v1\nname: mixed\ndesign:\n  package: rtl/ibex-mixed\n"
             "technology:\n  package: pdk/asap7\nflow:\n  package: flow/orfs\nworkspace:\n  root: ./work\n"
             "constraints:\n  clocks:\n    - name: core_clock\n      port: clk_i\n      period_ps: 1050\n", encoding="utf-8")
 
@@ -143,7 +143,7 @@ class MixedLanguagePackageTests(unittest.TestCase):
     def test_orfs_plan_preserves_mixed_inputs_without_changing_verilog_path(self):
         context = self._context()
         flow = self.state / "packages/flow/orfs/flow-rev/source"
-        (flow / "designs/asap7/ibex-fabulous-mvp").mkdir(parents=True)
+        (flow / "designs/asap7/ibex-mixed").mkdir(parents=True)
         output = prepare_native_orfs(context, flow)
         resolved = yaml.safe_load(Path(output["WOLF_RESOLVED_MANIFEST"]).read_text())
         ordered = resolved["sources"]["ordered"]
@@ -172,7 +172,7 @@ class MixedLanguagePackageTests(unittest.TestCase):
             self.assertTrue((output.scripts_directory / name).is_file(), name)
         self.assertIn(str(output.scripts_directory), output.flow_yaml.read_text(encoding="utf-8"))
         document = yaml.safe_load(output.setup_yaml.read_text(encoding="utf-8"))
-        self.assertEqual(document["design_top"], "ESP_ASIC_TOP")
+        self.assertEqual(document["design_top"], "SOC_TOP")
         self.assertEqual(document["sources_script"], str(output.source_script))
         self.assertIn("-period 1.05", output.directory.joinpath("constraints.sdc").read_text(encoding="utf-8"))
         manifest = yaml.safe_load(output.manifest.read_text(encoding="utf-8"))
@@ -342,7 +342,7 @@ class MixedLanguagePackageTests(unittest.TestCase):
              patch("wolf.process_watch.subprocess.Popen", return_value=completed) as execute:
             status, run = run_genus(context, clean=True)
         self.assertEqual(status, 0)
-        self.assertEqual(run.name, "ibex-fabulous-mvp.1")
+        self.assertEqual(run.name, "ibex-mixed.1")
         self.assertTrue((run / "wolf.resolved.yaml").is_file())
         # Genus collateral lands directly in the run directory -- no
         # extra "backend/cadence-genus" nesting, matching the real
@@ -537,7 +537,7 @@ class MixedLanguagePackageTests(unittest.TestCase):
         for name, values in lists.items():
             (manifests / name).write_text("\n".join(values) + "\n", encoding="utf-8")
         (nested / "manifest.toml").write_text(
-            'schema_version = 1\nname = "demo"\ntop = "ESP_ASIC_TOP"\nvhdl_standard = "93"\n'
+            'schema_version = 1\nname = "demo"\ntop = "SOC_TOP"\nvhdl_standard = "93"\n'
             'vhdl_packages = "manifests/vhdl-packages.flist"\nvhdl_sources = "manifests/vhdl-sources.flist"\n'
             'verilog_sources = "manifests/verilog-sources.flist"\n'
             'fabulous_library_sources = "manifests/fabulous-verilog-sources.flist"\n'
@@ -550,7 +550,7 @@ class MixedLanguagePackageTests(unittest.TestCase):
             sums.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  ./{relative}")
         (nested / "SHA256SUMS").write_text("\n".join(sums) + "\n", encoding="utf-8")
         self._manifest("rtl", "nested", "nested-rev", {"design": {
-            "name": "nested", "top": "ESP_ASIC_TOP", "checksums": "packages/demo/SHA256SUMS",
+            "name": "nested", "top": "SOC_TOP", "checksums": "packages/demo/SHA256SUMS",
             "manifests": {"package": "packages/demo/manifest.toml"},
         }})
         (self.env_dir / "wolf.yaml").write_text(
