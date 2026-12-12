@@ -42,7 +42,7 @@ without using cwd. Use `wolf status --run PATH` for an explicit run and
 For older ORFS runs without `wolf.stage-results`, status reconstructs stages
 from backend-owned artifacts without changing frozen provenance.
 
-The Bash implementation continues to use `bin/defs` and `bin/utils`. It should
+The Bash implementation continues to use `src/wolf/_data/bin/defs` and `src/wolf/_data/bin/utils`. It should
 remain visually compatible, but its rendering implementation does not need to
 be shared with Python.
 
@@ -66,7 +66,7 @@ WOLF environment does.
 The installed Python CLI passes its exact interpreter to the legacy runner for
 internal provenance operations, so an activated virtual environment or PATH
 cannot silently select a different Python that lacks WOLF. Intentional direct
-invocation of `bin/wolf.run` retains a compatibility fallback to `python3` from
+invocation of `src/wolf/_data/bin/wolf.run` retains a compatibility fallback to `python3` from
 PATH; installed-CLI use is recommended when provenance freezing is required.
 
 The runner replaces `run.latest.d` as a symlink itself, without dereferencing
@@ -82,7 +82,7 @@ the same map into whatever subprocess the selected backend execs, at the
 generic run-orchestration layer; no backend has any code that interprets what
 a key means.
 
-Use `shell/wolf.bash` for Bash and `shell/wolf.zsh` for zsh. Both integrations
+Use `eval "$(wolf shell-init bash)"` (or `zsh`) in a startup file. Both integrations
 recompute the marker at every prompt (Bash via `PROMPT_COMMAND`, zsh via a
 `precmd` hook) rather than freezing it at activation, so theme-managed
 prompts retain it and other tools that also affect the prompt take effect

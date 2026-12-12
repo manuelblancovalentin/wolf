@@ -36,11 +36,11 @@ Python; it is not intended as a permanent expansion of the target interface.
 The real legacy execution boundary is currently shell-based to avoid rewriting
 the stabilized Bash run lifecycle:
 
-- `bin/backend.sh` loads a registered adapter, validates its contract, selects
+- `src/wolf/_data/bin/backend.sh` loads a registered adapter, validates its contract, selects
   a backend-neutral stage range, and invokes stages in order;
-- `bin/backends/cadence-flowtool.sh` contains the extracted Flowtool-specific
+- `src/wolf/_data/bin/backends/cadence-flowtool.sh` contains the extracted Flowtool-specific
   preparation, discovery, invocation, Tcl PID injection, and log handling;
-- `bin/wolf.run` selects the backend and retains generic run behavior.
+- `src/wolf/_data/bin/wolf.run` selects the backend and retains generic run behavior.
 
 The installed Python package exposes the same built-in identity through
 `wolf.backend`. This registry powers `wolf backend list` and

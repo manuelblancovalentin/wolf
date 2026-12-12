@@ -19,15 +19,16 @@ however faithful the netlist is.
 
 Every step this run performs -- and Flowtool, not WOLF, sequences and
 checkpoints them -- is defined in real, version-controlled Tcl:
-[`flows/cadence-genus/synthesis.tcl`](../flows/cadence-genus/synthesis.tcl),
-[`flows/cadence-genus/common_flows.tcl`](../flows/cadence-genus/common_flows.tcl),
-[`flows/cadence-genus/common_steps.tcl`](../flows/cadence-genus/common_steps.tcl), and
-[`flows/cadence-genus/presentation.tcl`](../flows/cadence-genus/presentation.tcl).
-Open them, read them, or clone them:
+[`src/wolf/_data/flows/cadence-genus/synthesis.tcl`](../src/wolf/_data/flows/cadence-genus/synthesis.tcl),
+[`src/wolf/_data/flows/cadence-genus/common_flows.tcl`](../src/wolf/_data/flows/cadence-genus/common_flows.tcl),
+[`src/wolf/_data/flows/cadence-genus/common_steps.tcl`](../src/wolf/_data/flows/cadence-genus/common_steps.tcl), and
+[`src/wolf/_data/flows/cadence-genus/presentation.tcl`](../src/wolf/_data/flows/cadence-genus/presentation.tcl).
+Open them, read them, or clone them (`wolf paths` prints where an installed
+WOLF keeps the bundled flow):
 
 ```bash
 wolf flow init my-genus-flow \
-  --from flows/cadence-genus \
+  --from "$(wolf paths | awk -F'\t' '$1 == "flow:cadence-genus" {print $2}')" \
   --to /path/to/my-project-repo/wolf/flows/my-genus-flow \
   --manifest /path/to/my-project-repo/wolf/registry/flow/my-genus-flow.yaml \
   --backend cadence-flowtool \
@@ -96,8 +97,8 @@ report_synth: report_start init_genus report_area_genus
 (`report_synth` is itself a reusable sub-flow, referenced by name inside
 each of the three stages above -- it runs after every stage, not only the
 last one, so PPA is visible at each point. See
-[`synthesis.tcl`](../flows/cadence-genus/synthesis.tcl) and
-[`common_flows.tcl`](../flows/cadence-genus/common_flows.tcl).)
+[`synthesis.tcl`](../src/wolf/_data/flows/cadence-genus/synthesis.tcl) and
+[`common_flows.tcl`](../src/wolf/_data/flows/cadence-genus/common_flows.tcl).)
 
 `-write_db` sits on `elaborate`, `run_init_design`, `run_syn_generic`,
 `run_syn_map`, `run_syn_opt`, `block_finish`, and `genus_to_innovus` --
@@ -149,10 +150,10 @@ real and resolved today -- see
 
 ### Implementation (Innovus) flows: floorplan/prects/cts/postcts/route/postroute
 
-[`floorplanning.tcl`](../flows/cadence-genus/floorplanning.tcl),
-[`cts.tcl`](../flows/cadence-genus/cts.tcl),
-[`route.tcl`](../flows/cadence-genus/route.tcl), and
-[`postroute.tcl`](../flows/cadence-genus/postroute.tcl) carry the real
+[`floorplanning.tcl`](../src/wolf/_data/flows/cadence-genus/floorplanning.tcl),
+[`cts.tcl`](../src/wolf/_data/flows/cadence-genus/cts.tcl),
+[`route.tcl`](../src/wolf/_data/flows/cadence-genus/route.tcl), and
+[`postroute.tcl`](../src/wolf/_data/flows/cadence-genus/postroute.tcl) carry the real
 Innovus commands the reference flow's own YAML spells out verbatim
 (`CMD_set_cong_aware`, `CMD_check_place`, `CMD_check_design_cts`,
 `CMD_check_placement`, `run_place_opt`, `add_clock_tree`, `run_route`,
@@ -165,7 +166,7 @@ content: `add_post_syn_constraints`, `create_fplan`,
 `add_clock_route_types`, and `PPA_recipe_set_path_group_options` need
 project-specific data (die size, post-synthesis constraint patches,
 non-default clock routing rules) WOLF does not resolve --
-[`create_fplan.template.tcl`](../flows/cadence-genus/create_fplan.template.tcl)
+[`create_fplan.template.tcl`](../src/wolf/_data/flows/cadence-genus/create_fplan.template.tcl)
 is a generic baseline for `create_fplan` specifically (die/core sizing, PG
 net bring-up, a parameterized stripe stack, and the save step are generic;
 macro/tile placement and pin assignment are explicitly left as a fill-in
@@ -206,8 +207,8 @@ them, unlike Genus's synthesis stages where physical views are optional.
 ## The Flowtool project descriptor (flow.yaml) and setup.yaml
 
 WOLF ships its own generic `flow.yaml` Flowtool project descriptor
-(`flows/cadence-genus/flow.template.yaml`) and its own generic
-`setup.yaml` template (`flows/cadence-genus/setup.template.yaml`), and
+(`src/wolf/_data/flows/cadence-genus/flow.template.yaml`) and its own generic
+`setup.yaml` template (`src/wolf/_data/flows/cadence-genus/setup.template.yaml`), and
 uses both by default -- no institution-supplied file is required.
 `flow.yaml` only lists this flow's real Tcl scripts (`default_flow_steps`)
 and points Flowtool at the per-run `flow-config.tcl` (`user_flow_steps`);
@@ -304,7 +305,7 @@ so it's rendered differently, in three steps:
    `wolf pdk menu` owns -- see [PDK_PACKAGES.md](PDK_PACKAGES.md)), its
    content is appended to `setup_template`'s own, mirroring the legacy
    Bash backend's own `cp primary; tail -n +3 fragment >> ...`
-   (`bin/backends/cadence-flowtool.sh`'s `_wolf_backend_prepare`): the
+   (`src/wolf/_data/bin/backends/cadence-flowtool.sh`'s `_wolf_backend_prepare`): the
    fragment's own `%TAG !.../---` document header is dropped so the
    result is still one valid document.
 2. **Substitute the flat token set**, matching that same legacy
@@ -358,7 +359,7 @@ there is no unnumbered run alongside them, and nothing lives one level
 deeper under a `backend/<name>` subdirectory the way an earlier revision
 of this had it), with a `scripts.latest` symlink always pointing at the
 current one -- mirroring the legacy Bash runner's own `PROCESS_SCRIPTS`
-snapshot mechanism (`bin/wolf.run`). The dedup digest covers only these
+snapshot mechanism (`src/wolf/_data/bin/wolf.run`). The dedup digest covers only these
 files: unrelated per-run resolved values (thread count, design name, ...)
 never force a new snapshot, and an unchanged flow reuses its existing
 `scripts.<N>` across runs. Everything else this run needs (`sources.tcl`,
