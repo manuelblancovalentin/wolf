@@ -24,12 +24,12 @@ def command_shell_activate(args: argparse.Namespace) -> int:
 
 def command_deactivate(_args: argparse.Namespace) -> int:
     # Outside the Bash wrapper, deactivation cannot mutate a parent shell.
-    print("No WOLF shell integration is active. Load shell/wolf.bash first.")
+    print('No WOLF shell integration is active. Run: eval "$(wolf shell-init bash)"')
     return 0
 
 
 def command_activate(_args: argparse.Namespace) -> int:
-    print("WOLF activation requires the Bash integration; source shell/wolf.bash in this shell.")
+    print('WOLF activation requires the shell integration; run: eval "$(wolf shell-init bash)"')
     return 2
 
 

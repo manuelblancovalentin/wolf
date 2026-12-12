@@ -14,6 +14,8 @@ from wolf.config import ConfigStore
 from wolf.paths import registries_dir
 from wolf.registry import RegistryManager
 from wolf.backend.orfs import _runtime_diagnostic
+from wolf.resources import data_root
+from wolf.shell import detect_shell, has_shell_integration
 
 
 def _optional_tool(name: str) -> str:
@@ -50,6 +52,20 @@ def command_doctor(_args: argparse.Namespace) -> int:
     if config_valid:
         ui.key_value("WOLF state root", f"{state_root()} (available)")
     ui.key_value("Git", "available (" + git + ")" if git else "unavailable")
+    bash = shutil.which("bash")
+    ui.key_value("Bash", f"available ({bash})" if bash else "unavailable (required by `wolf run` and `wolf env`)")
+    runtime_files = data_root("bin/wolf.env")
+    ui.key_value(
+        "Bundled runtime files",
+        f"available ({runtime_files})" if runtime_files else "missing (reinstall WOLF)",
+    )
+    shell = detect_shell()
+    if shell:
+        installed = has_shell_integration(shell)
+        ui.key_value(
+            "Shell integration",
+            f"{shell}: installed" if installed else f"{shell}: not installed (optional; `wolf init` adds it)",
+        )
     if config_valid:
         ui.key_value("Package store", _package_root_status())
         registry_root = registries_dir()

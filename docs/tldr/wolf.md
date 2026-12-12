@@ -147,13 +147,13 @@
 
 `wolf run --environment {{environment}} -from design_finishing -to design_finishing`
 
-- Load Bash integration to enable in-place activation and command completion:
+- Enable in-place activation and command completion in the current Bash or zsh shell (put the same line in the startup file):
 
-`source ./shell/wolf.bash && wolf activate {{environment}}`
+`eval "$(wolf shell-init {{bash|zsh}})" && wolf activate {{environment}}`
 
-- For zsh, load its native prompt and completion integration instead:
+- Find where the bundled runtime, flow, registry, man page and skills are installed:
 
-`source ./shell/wolf.zsh && wolf activate {{environment}}`
+`wolf paths`
 
 - Inspect or deactivate the active environment:
 

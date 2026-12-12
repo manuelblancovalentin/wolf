@@ -9,7 +9,7 @@ import yaml
 from wolf.config import ConfigStore, config_path
 from wolf.paths import environments_dir, packages_dir, registries_dir, state_root
 from wolf.commands.init import command_init
-from wolf.shell import BEGIN, install_bash_integration
+from wolf.shell import BEGIN, END, install_bash_integration, install_shell_integration
 
 
 class ConfigStoreTests(unittest.TestCase):
@@ -115,6 +115,23 @@ class ConfigStoreTests(unittest.TestCase):
         with mock.patch("wolf.commands.init.input", return_value="n"):
             self.assertEqual(command_init(mock.Mock()), 0)
         self.assertEqual(store.path.read_bytes(), before)
+
+    def test_the_block_asks_the_installed_wolf_for_its_integration(self):
+        rc = self.root / "home" / ".zshrc"
+        rc.parent.mkdir(parents=True)
+        self.assertTrue(install_shell_integration("zsh", rc))
+        self.assertIn('eval "$(command wolf shell-init zsh)"', rc.read_text())
+
+    def test_an_older_block_that_sourced_a_path_is_replaced_in_place(self):
+        rc = self.root / "home" / ".bashrc"
+        rc.parent.mkdir(parents=True)
+        rc.write_text(f"export BEFORE=1\n{BEGIN}\nsource '/gone/shell/wolf.bash'\n{END}\nexport AFTER=1\n")
+        self.assertTrue(install_shell_integration("bash", rc))
+        text = rc.read_text()
+        self.assertNotIn("/gone/", text)
+        self.assertEqual(text.count(BEGIN), 1)
+        self.assertTrue(text.startswith("export BEFORE=1\n") and text.endswith("export AFTER=1\n"))
+        self.assertFalse(install_shell_integration("bash", rc))
 
     def test_shell_integration_installation_is_idempotent(self):
         rc = self.root / "home" / ".bashrc"

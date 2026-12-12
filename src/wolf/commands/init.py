@@ -59,7 +59,7 @@ def command_init(_args: argparse.Namespace) -> int:
                 f"{shell} shell integration is already installed."
             )
     else:
-        ui.info("Could not determine the current shell; use shell/wolf.bash or shell/wolf.zsh.")
+        ui.info('Could not determine the current shell; add eval "$(wolf shell-init bash)" (or zsh) to its startup file.')
     if _yes("Configure an additional package registry now?"):
         ui.info("Use: wolf registry add NAME SOURCE")
     return 0
