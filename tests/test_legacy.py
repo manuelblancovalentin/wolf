@@ -13,8 +13,8 @@ import yaml
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-WOLF_ENV = REPO_ROOT / "bin" / "wolf.env"
-WOLF_RUN = REPO_ROOT / "bin" / "wolf.run"
+WOLF_ENV = REPO_ROOT / "src" / "wolf" / "_data" / "bin" / "wolf.env"
+WOLF_RUN = REPO_ROOT / "src" / "wolf" / "_data" / "bin" / "wolf.run"
 
 
 class TemporaryWolfHome(unittest.TestCase):

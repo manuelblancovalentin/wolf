@@ -348,7 +348,7 @@ exit 0
                 "ORFS_CALL_LOG": str(self.call_log),
                 "ORFS_CONTAINER_RUNTIME": "docker",
                 "WOLF_HOME": str(self.root / "wolf-home"),
-                "WOLF_BIN": str(REPO_ROOT / "bin"),
+                "WOLF_BIN": str(REPO_ROOT / "src" / "wolf" / "_data" / "bin"),
                 "SCRIPTS_DIR": str(self.root / "snapshot"),
             }
         )

@@ -7,7 +7,7 @@ import unittest
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-YAML_HELPER = REPO_ROOT / "bin" / "yaml_helper.py"
+YAML_HELPER = REPO_ROOT / "src" / "wolf" / "_data" / "bin" / "yaml_helper.py"
 
 
 class YamlHelperTests(unittest.TestCase):

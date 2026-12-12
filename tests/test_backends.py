@@ -95,7 +95,7 @@ _wolf_run_backend_stages b c "" passthrough "value with spaces"
                 "-c",
                 script,
                 "wolf-fake-backend",
-                str(REPO_ROOT / "bin"),
+                str(REPO_ROOT / "src" / "wolf" / "_data" / "bin"),
                 str(self.call_log),
                 fail_stage,
             ],

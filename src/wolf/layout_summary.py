@@ -2,7 +2,7 @@
 WOLF starts after a stage finishes successfully, reading that stage's
 saved database and writing `wolf.layout.<stage>.json` (schema
 `wolf.layout-summary/v1`) next to `flow.metrics`. See
-`flows/layout-summary/layout_summary.tcl` and docs/QOR.md.
+`_data/flows/layout-summary/layout_summary.tcl` and docs/QOR.md.
 
 Off unless an environment sets `backend.cadence-flowtool.layout_summary`.
 It never runs inside the flow, so a run that does not enable it is

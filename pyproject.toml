@@ -1,6 +1,6 @@
 [build-system]
-requires = ["setuptools>=77"]
-build-backend = "setuptools.build_meta"
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
 
 [project]
 name = "wolf-eda"
@@ -16,72 +16,25 @@ authors = [
 dependencies = [
   "PyYAML>=6.0",
   "rich>=13.0",
-  "textual>=0.60",
+  "textual>=8.2",
   "tomli>=2.0; python_version < '3.11'",
 ]
 
 [project.scripts]
 wolf = "wolf.cli:main"
 
-[tool.setuptools]
-package-dir = {"" = "src"}
+[tool.hatch.version]
+path = "src/wolf/__init__.py"
 
-[tool.setuptools.dynamic]
-version = {attr = "wolf.__version__"}
+[tool.hatch.build.targets.wheel]
+# Includes src/wolf/_data: the Bash runner, the bundled flow, the registry and
+# the shell integration, found at run time through wolf.resources.
+packages = ["src/wolf"]
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.hatch.build.targets.wheel.shared-data]
+"docs/man/wolf.1" = "share/man/man1/wolf.1"
+"docs/tldr/wolf.md" = "share/wolf/tldr/wolf.md"
+"skills" = "share/wolf/skills"
 
-[tool.setuptools.data-files]
-"share/wolf/bin" = [
-  "bin/backend.sh",
-  "bin/container_executor.sh",
-  "bin/yaml_helper.py",
-  "bin/utils",
-  "bin/wolf.env",
-  "bin/wolf.run",
-]
-"share/wolf/bin/backends" = [
-  "bin/backends/cadence-flowtool.sh",
-  "bin/backends/orfs.sh",
-]
-"share/wolf/templates" = [
-  "templates/activate.template",
-  "templates/deactivate.template",
-]
-"share/wolf/flows/cadence-genus" = [
-  "flows/cadence-genus/presentation.tcl",
-  "flows/cadence-genus/common_flows.tcl",
-  "flows/cadence-genus/common_steps.tcl",
-  "flows/cadence-genus/synthesis.tcl",
-  "flows/cadence-genus/floorplanning.tcl",
-  "flows/cadence-genus/cts.tcl",
-  "flows/cadence-genus/route.tcl",
-  "flows/cadence-genus/postroute.tcl",
-  "flows/cadence-genus/flow.template.yaml",
-  "flows/cadence-genus/setup.template.yaml",
-  "flows/cadence-genus/create_fplan.template.tcl",
-]
-"share/wolf/flows/layout-summary" = ["flows/layout-summary/layout_summary.tcl"]
-"share/wolf/shell" = ["shell/wolf.bash", "shell/wolf.zsh"]
-"share/wolf/registry/rtl" = ["registry/rtl/ibex.yaml", "registry/rtl/aes.yaml", "registry/rtl/ibex-fabulous-mvp.yaml"]
-"share/wolf/registry/pdk" = ["registry/pdk/asap7.yaml"]
-"share/wolf/registry/flow" = ["registry/flow/orfs.yaml"]
-"share/wolf/skills/wolf-run-flow" = [
-  "skills/wolf-run-flow/SKILL.md", "skills/wolf-run-flow/smoke.sh", "skills/wolf-run-flow/golden.jsonl",
-]
-"share/wolf/skills/wolf-environments" = [
-  "skills/wolf-environments/SKILL.md", "skills/wolf-environments/smoke.sh", "skills/wolf-environments/golden.jsonl",
-]
-"share/wolf/skills/wolf-new-environment" = [
-  "skills/wolf-new-environment/SKILL.md", "skills/wolf-new-environment/smoke.sh", "skills/wolf-new-environment/golden.jsonl",
-]
-"share/wolf/skills/wolf-run-failures" = [
-  "skills/wolf-run-failures/SKILL.md", "skills/wolf-run-failures/smoke.sh", "skills/wolf-run-failures/golden.jsonl",
-]
-"share/wolf/skills/wolf-preflight" = [
-  "skills/wolf-preflight/SKILL.md", "skills/wolf-preflight/smoke.sh", "skills/wolf-preflight/golden.jsonl",
-]
-"share/wolf/skills/wolf-monitoring" = [
-  "skills/wolf-monitoring/SKILL.md", "skills/wolf-monitoring/smoke.sh", "skills/wolf-monitoring/golden.jsonl",
-]
+[tool.hatch.build.targets.sdist]
+exclude = ["/.claude", "/build", "/dist", "/wolf-venv", "/.pytest_cache", "/.ruff_cache", "**/__pycache__", "*.egg-info"]

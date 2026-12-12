@@ -29,7 +29,7 @@ class BashIntegrationTests(unittest.TestCase):
         self.env = os.environ.copy()
         self.env.update({
             "WOLF_HOME": str(self.root),
-            "WOLF_REGISTRY": str(REPO_ROOT / "registry"),
+            "WOLF_REGISTRY": str(REPO_ROOT / "src" / "wolf" / "_data" / "registry"),
             "PYTHONPATH": str(REPO_ROOT / "src"),
         })
 
@@ -42,7 +42,7 @@ class BashIntegrationTests(unittest.TestCase):
 
     def test_activation_is_in_place_and_restores_state(self):
         result = self.bash(
-            rf'''source "{REPO_ROOT}/shell/wolf.bash"
+            rf'''source "{REPO_ROOT}/src/wolf/_data/shell/wolf.bash"
 original_pid=$$; original_pwd=$PWD; original_path=$PATH; original_ps1='custom> '; PS1=$original_ps1; KEEP=value
 wolf activate foo || exit $?
 [ "$$" = "$original_pid" ] && [ "$PWD" = "$original_pwd" ] && [ "$PATH" = "$original_path" ] && [ "$KEEP" = value ] && [ "$WOLF_ACTIVE_ENV" = foo ] || exit 10
@@ -58,7 +58,7 @@ wolf deactivate
 
     def test_activation_exports_and_restores_declared_env_vars(self):
         result = self.bash(
-            f'''source "{REPO_ROOT}/shell/wolf.bash"
+            f'''source "{REPO_ROOT}/src/wolf/_data/shell/wolf.bash"
 GENUS_NUM_CPUS=preexisting
 wolf activate withenv || exit $?
 [ "$GENUS_NUM_CPUS" = 64 ] && [ "$WOLF_SHELL_TEST_VAR" = passthrough ] || exit 10
@@ -70,7 +70,7 @@ wolf deactivate
 
     def test_invalid_activation_and_inactive_deactivation_are_safe(self):
         result = self.bash(
-            f'''source "{REPO_ROOT}/shell/wolf.bash"
+            f'''source "{REPO_ROOT}/src/wolf/_data/shell/wolf.bash"
 PS1='original> '; wolf activate missing; wolf_result=$?
 [ $wolf_result -ne 0 ] && [ -z "${{WOLF_ACTIVE_ENV+x}}" ] && [ "$PS1" = 'original> ' ] || exit 10
 wolf deactivate
@@ -81,7 +81,7 @@ wolf deactivate
     def test_bash_marker_hidden_while_proj_draws_the_wolf_token(self):
         result = self.bash(
             f'''PROMPT_COMMAND="echo sentinel"
-source "{REPO_ROOT}/shell/wolf.bash"
+source "{REPO_ROOT}/src/wolf/_data/shell/wolf.bash"
 wolf activate foo || exit $?
 case "$PS1" in *foo*) ;; *) exit 10 ;; esac
 PROJ_PROMPT_TOKENS="python wolf"
@@ -103,7 +103,7 @@ wolf deactivate
     def test_bash_completion_preserves_dynamic_candidates(self):
         (self.root / "envs" / "foo space").mkdir()
         result = self.bash(
-            f'''source "{REPO_ROOT}/shell/wolf.bash"
+            f'''source "{REPO_ROOT}/src/wolf/_data/shell/wolf.bash"
 COMP_WORDS=(wolf activate f); COMP_CWORD=2; _wolf_complete
 printf '<%s>\n' "${{COMPREPLY[@]}}"
 COMP_WORDS=(wolf install f); COMP_CWORD=2; _wolf_complete
@@ -125,7 +125,7 @@ class ZshIntegrationTests(BashIntegrationTests):
 
     def test_activation_marks_theme_managed_prompt_and_restores_it(self):
         result = self.zsh(
-            f'''source "{REPO_ROOT}/shell/wolf.zsh"
+            f'''source "{REPO_ROOT}/src/wolf/_data/shell/wolf.zsh"
 original_pid=$$; original_pwd=$PWD; original_path=$PATH; original_ps1='theme> '; PROMPT=$original_ps1; KEEP=value
 wolf activate foo || exit $?
 # Simulate a theme rebuilding the prompt before zsh's precmd hooks run.
@@ -144,7 +144,7 @@ wolf deactivate
 
     def test_zsh_marker_hidden_while_proj_draws_the_wolf_token(self):
         result = self.zsh(
-            f'''source "{REPO_ROOT}/shell/wolf.zsh"
+            f'''source "{REPO_ROOT}/src/wolf/_data/shell/wolf.zsh"
 wolf activate foo || exit $?
 case "$PROMPT" in *foo*) ;; *) exit 10 ;; esac
 PROJ_PROMPT_TOKENS="python wolf"
@@ -163,7 +163,7 @@ wolf deactivate
 
     def test_zsh_activation_exports_and_restores_declared_env_vars(self):
         result = self.zsh(
-            f'''source "{REPO_ROOT}/shell/wolf.zsh"
+            f'''source "{REPO_ROOT}/src/wolf/_data/shell/wolf.zsh"
 GENUS_NUM_CPUS=preexisting
 wolf activate withenv || exit $?
 [[ "$GENUS_NUM_CPUS" = 64 && "$WOLF_SHELL_TEST_VAR" = passthrough ]] || exit 10
@@ -176,7 +176,7 @@ wolf deactivate
     def test_zsh_completion_preserves_dynamic_candidates(self):
         (self.root / "envs" / "foo space").mkdir()
         result = self.zsh(
-            f'''source "{REPO_ROOT}/shell/wolf.zsh"
+            f'''source "{REPO_ROOT}/src/wolf/_data/shell/wolf.zsh"
 typeset -a reply
 _wolf_zsh_completion_candidates activate f
 printf '<%s>\n' "${{reply[@]}}"

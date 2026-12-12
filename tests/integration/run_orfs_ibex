@@ -57,7 +57,7 @@ export ORFS_CONTAINER_IMAGE="${ORFS_CONTAINER_IMAGE:-docker.io/openroad/orfs:lat
 
 mkdir -p "$WOLF_ENV_DIR"
 printf 'Running ORFS Ibex regression with variant %s\n' "$ORFS_FLOW_VARIANT"
-bash "${WOLF_ROOT}/bin/wolf.run" \
+bash "${WOLF_ROOT}/src/wolf/_data/bin/wolf.run" \
     --backend orfs \
     --design ibex \
     --process asap7 \

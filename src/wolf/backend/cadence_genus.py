@@ -78,7 +78,7 @@ _ALLOWED_FLOWTOOL_OVERRIDES = frozenset({"setup_template", "flow_template"})
 _SCRIPTS_DIR_RE = re.compile(r"^scripts\.(\d+)$")
 
 # Canonical stage order -- must match the real create_flow names in
-# flows/cadence-genus/common_flows.tcl exactly, since these are passed
+# _data/flows/cadence-genus/common_flows.tcl exactly, since these are passed
 # verbatim as Flowtool's own -from/-to flow-range arguments (see
 # `_resolve_stage_range`). elaborate is no longer independently selectable:
 # it is a step *inside* the syn_generic flow now (real Flowtool -from/-to
@@ -956,7 +956,7 @@ def _concatenate_setup_fragments(primary: Path, *fragments: Path) -> str:
     template with any number of additional fragments -- a PDK's own
     technology.setup_yaml_fragment, say -- mirroring the legacy
     `cp primary; tail -n +3 fragment >> ...` mechanism in
-    bin/backends/cadence-flowtool.sh: a fragment's own first two lines
+    _data/bin/backends/cadence-flowtool.sh: a fragment's own first two lines
     (the `%TAG !.../---` document header every one of these templates
     starts with) are dropped, so concatenating several never produces
     more than the one document-start marker the result actually needs.
@@ -974,7 +974,7 @@ def _setup_yaml_tokens(
     context: ResolvedContext, destination: Path, scripts_directory: Path, constraints: Path,
 ) -> dict[str, str]:
     """The flat ${TOKEN} values WOLF itself can resolve for a Flowtool
-    setup.yaml, matching bin/backends/cadence-flowtool.sh's own sed
+    setup.yaml, matching _data/bin/backends/cadence-flowtool.sh's own sed
     substitution map exactly (DESIGN_NAME, CONSTRAINTS_FILES, ...) so an
     institution template authored against that legacy mechanism needs no
     changes to work here instead. A token with no WOLF equivalent (an
@@ -1252,7 +1252,7 @@ def _snapshot_scripts(base_directory: Path, files: Mapping[str, str]) -> Path:
     """Materialize flow scripts into a deduplicated, numbered scripts.<N> dir.
 
     Mirrors the legacy Bash runner's own scripts.<N>/scripts.latest
-    mechanism (bin/wolf.run): reuse the most recent scripts.<N> whose
+    mechanism (_data/bin/wolf.run): reuse the most recent scripts.<N> whose
     recorded digest matches this run's content instead of writing a
     duplicate snapshot, and always repoint scripts.latest at whichever
     directory is current.
@@ -2866,7 +2866,7 @@ _FLOW_SCRIPT_NAMES = (
 
 def bundled_flow_digest() -> str:
     """A short content hash identifying exactly which revision of WOLF's
-    own bundled flow Tcl (flows/cadence-genus/*.tcl) a run actually
+    own bundled flow Tcl (_data/flows/cadence-genus/*.tcl) a run actually
     executes -- "default" alone doesn't say which one. Hashing the real
     file content, not a git commit, means it's accurate even for an
     editable/dev install with uncommitted local changes, which is
@@ -4275,7 +4275,7 @@ def validate_genus_or_raise(context: ResolvedContext, *, physical: bool = False)
 # run this run.
 #
 # setup_yaml specifically: confirmed real, a run allocated while
-# flows/cadence-genus/setup.template.yaml was missing from the install (a
+# _data/flows/cadence-genus/setup.template.yaml was missing from the install (a
 # packaging bug, now fixed -- see pyproject.toml's data-files entry)
 # froze setup_yaml as null, since prepare_genus_inputs had no template to
 # render a setup.yaml from at all. Continuing that same run after
@@ -4356,7 +4356,7 @@ def run_genus(
 
     Execution always goes through the real `flowtool` binary, never
     `genus`/`innovus` directly, so the create_flow_step/-write_db
-    checkpointing in flows/cadence-genus/common_steps.tcl is meaningful:
+    checkpointing in _data/flows/cadence-genus/common_steps.tcl is meaningful:
     Flowtool's own engine saves each step's checkpoint and, on a later
     -from, loads the nearest preceding one automatically -- WOLF does not
     reimplement that itself, and does not care which tool a given stage
@@ -4404,8 +4404,8 @@ def run_genus(
     # One flowtool invocation per stage, not one spanning the whole
     # range: Flowtool loses -interactive (and would lose any other
     # per-invocation flag) past the first stage of a multi-stage single
-    # call. The real legacy runner (bin/backends/cadence-flowtool.sh's
-    # _wolf_backend_run_stage, looped by bin/backend.sh) always ran one
+    # call. The real legacy runner (_data/bin/backends/cadence-flowtool.sh's
+    # _wolf_backend_run_stage, looped by _data/bin/backend.sh) always ran one
     # flowtool process per stage with -from stage -to stage, passing the
     # full original argument set to every one of them; mirror that here
     # rather than the single wide-range call this used to make.

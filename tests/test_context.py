@@ -73,6 +73,6 @@ class ResolvedContextTests(unittest.TestCase):
     def test_backends_do_not_use_cwd_as_output_state(self):
         repository = Path(__file__).resolve().parents[1]
         for adapter in ("cadence-flowtool.sh", "orfs.sh"):
-            source = (repository / "bin" / "backends" / adapter).read_text(encoding="utf-8")
+            source = (repository / "src" / "wolf" / "_data" / "bin" / "backends" / adapter).read_text(encoding="utf-8")
             self.assertNotIn("$PWD", source)
             self.assertNotIn("$(pwd)", source)

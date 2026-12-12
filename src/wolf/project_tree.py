@@ -23,7 +23,7 @@ from typing import Optional
 # Per-design input categories, scaffolded as <project_root>/inputs/<category>/<design_name>
 # (the "constraints" category is the one historical exception -- see
 # _design_candidates_in_category's own handling). Mirrors the legacy
-# `wolf env auto-setup` directory spec (bin/wolf.env), backend-agnostic: no
+# `wolf env auto-setup` directory spec (_data/bin/wolf.env), backend-agnostic: no
 # files are created, only the directories every design's inputs are
 # expected to live under. Must match wolf.commands.env's own copy.
 PER_DESIGN_INPUT_CATEGORIES = (

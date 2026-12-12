@@ -107,7 +107,7 @@ class EnvDescribeCliTests(unittest.TestCase):
         self.environment.update({
             "HOME": str(self.root / "home"),
             "WOLF_HOME": str(self.wolf_home),
-            "WOLF_REGISTRY": str(REPO_ROOT / "registry"),
+            "WOLF_REGISTRY": str(REPO_ROOT / "src" / "wolf" / "_data" / "registry"),
             "PYTHONPATH": str(SOURCE_ROOT),
         })
         for key in ("WOLF_ENV_NAME", "WOLF_ENV_DIR", "WOLF_ACTIVE_ENV"):

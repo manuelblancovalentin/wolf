@@ -243,38 +243,28 @@ class GenusFixtureTestCase(unittest.TestCase):
         )
 
 
-class CadenceGenusPackagingManifestTests(unittest.TestCase):
-    """Regression: setup.template.yaml existed in flows/cadence-genus/ for
-    several commits but pyproject.toml's data-files stanza never listed it,
-    so a regular (non-editable) install silently shipped a flow package
-    missing it -- builtin_flow_root's "share/wolf/flows" candidate then had
-    no setup.template.yaml, _flowtool_templates resolved setup_template to
-    None, and prepare_genus_inputs wrote no setup.yaml at all for that
-    install, with flow.yaml's own design_yaml left blank: every
-    get_flow_config lookup had nothing to read, regardless of anything
-    else being correct. Caught by a real `wolf run` against an installed
-    (not editable-source) WOLF; every dev-mode test here resolves
-    builtin_flow_root's *source* candidate instead (see paths.py), so none
-    of them exercised the installed-package file list.
-    """
+class CadenceGenusPackagingTests(unittest.TestCase):
+    """The bundled flow ships inside the package (wolf/_data), so a built
+    wheel carries every file in the directory and no manifest can drift
+    from it. What must hold is that the package data is what the wheel
+    builds from, and that the files an installed flow cannot work without
+    are in it (a missing setup.template.yaml once left installed runs with
+    no setup.yaml at all)."""
 
-    def test_every_real_flow_file_is_listed_in_the_install_manifest(self):
+    def test_the_wheel_is_built_from_the_package_that_holds_the_flow(self):
         pyproject = tomllib.loads(
             (_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
         )
-        manifest_entries = pyproject["tool"]["setuptools"]["data-files"][
-            "share/wolf/flows/cadence-genus"
-        ]
-        manifest_names = {Path(entry).name for entry in manifest_entries}
-        real_names = {
-            path.name for path in (_REPO_ROOT / "flows" / "cadence-genus").iterdir()
-            if path.is_file()
-        }
         self.assertEqual(
-            real_names, manifest_names,
-            "flows/cadence-genus/ and pyproject.toml's "
-            "share/wolf/flows/cadence-genus data-files entry have drifted apart",
+            pyproject["tool"]["hatch"]["build"]["targets"]["wheel"]["packages"], ["src/wolf"],
         )
+        self.assertNotIn("data-files", pyproject.get("tool", {}).get("setuptools", {}))
+
+    def test_the_files_an_installed_flow_needs_are_in_the_package(self):
+        flow = _REPO_ROOT / "src" / "wolf" / "_data" / "flows" / "cadence-genus"
+        for name in ("flow.template.yaml", "setup.template.yaml", "common_steps.tcl",
+                     "common_flows.tcl", "synthesis.tcl", "floorplanning.tcl"):
+            self.assertTrue((flow / name).is_file(), name)
 
 
 class GenusFlowtoolTemplateTests(GenusFixtureTestCase):
@@ -2760,7 +2750,7 @@ class FlowIdentityTests(unittest.TestCase):
         bodies -- harmless at runtime (same content either way) but a
         real duplication that silently collapsed to one dict entry here,
         undercounting. Fixed by keeping one definition per step name."""
-        root = Path(__file__).resolve().parents[1] / "flows" / "cadence-genus"
+        root = Path(__file__).resolve().parents[1] / "src" / "wolf" / "_data" / "flows" / "cadence-genus"
         grep_count = sum(
             (root / name).read_text(encoding="utf-8").count("create_flow_step -name")
             for name in (

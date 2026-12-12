@@ -21,7 +21,7 @@ class CompletionProtocolTests(unittest.TestCase):
             os.environ,
             {
                 "WOLF_HOME": str(self.root),
-                "WOLF_REGISTRY": str(Path(__file__).resolve().parents[1] / "registry"),
+                "WOLF_REGISTRY": str(Path(__file__).resolve().parents[1] / "src" / "wolf" / "_data" / "registry"),
                 "XDG_CONFIG_HOME": str(self.root / "xdg-config"),
             },
             clear=False,
