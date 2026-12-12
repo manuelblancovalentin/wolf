@@ -5,20 +5,47 @@ build-backend = "hatchling.build"
 [project]
 name = "wolf-eda"
 dynamic = ["version"]
-description = "EDA workflow and environment manager"
+description = "Compose, run and track reproducible ASIC implementation flows: environments, numbered runs, snapshots and a live monitor."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [
-  {name = "Manuel Blanco Valentin"},
+authors = [{name = "Manuel Blanco Valentin"}]
+keywords = ["eda", "asic", "physical-design", "workflow", "reproducibility", "openroad", "yosys", "cadence", "tui"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Science/Research",
+  "Intended Audience :: Developers",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Scientific/Engineering",
+  "Topic :: System :: Shells",
 ]
+# Each dependency is used by the CLI itself: PyYAML (manifests and registries),
+# rich (terminal output), textual (the monitor and menus), tomli (TOML on 3.10).
 dependencies = [
   "PyYAML>=6.0",
   "rich>=13.0",
   "textual>=8.2",
   "tomli>=2.0; python_version < '3.11'",
 ]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+dev = ["pytest>=7", "ruff>=0.5"]
+
+[project.urls]
+Homepage = "https://github.com/manuelblancovalentin/wolf"
+Documentation = "https://github.com/manuelblancovalentin/wolf#readme"
+Changelog = "https://github.com/manuelblancovalentin/wolf/blob/main/CHANGELOG.md"
+Issues = "https://github.com/manuelblancovalentin/wolf/issues"
+Source = "https://github.com/manuelblancovalentin/wolf"
 
 [project.scripts]
 wolf = "wolf.cli:main"
