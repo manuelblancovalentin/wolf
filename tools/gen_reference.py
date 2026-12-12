@@ -4,8 +4,9 @@
     python tools/gen_reference.py           # write the file
     python tools/gen_reference.py --check   # exit 1 if the file is out of date
 
-The reference is the parser's own help for every command and subcommand, so it
-cannot drift from the code. Output does not depend on the terminal width.
+The reference lists every command and subcommand with its arguments, read from the parser, so it
+cannot drift from the code. It does not use argparse's help formatter, whose layout differs between
+Python versions, so the same text is produced on every supported Python.
 """
 
 from __future__ import annotations
@@ -27,19 +28,74 @@ from wolf.cli import build_parser  # noqa: E402
 OUTPUT = ROOT / "docs" / "reference" / "cli.md"
 
 
-def _subparsers(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
+def _text(value: str) -> str:
+    return " ".join(str(value).split())
+
+
+def _subparser_action(parser: argparse.ArgumentParser):
     for action in parser._actions:
         if isinstance(action, argparse._SubParsersAction):
-            return {name: sub for name, sub in action.choices.items() if not name.startswith("_")}
-    return {}
+            return action
+    return None
+
+
+def _subparsers(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
+    action = _subparser_action(parser)
+    if action is None:
+        return {}
+    return {name: sub for name, sub in action.choices.items() if not name.startswith("_")}
+
+
+def _help(parser: argparse.ArgumentParser, action: argparse.Action) -> str:
+    text = action.help or ""
+    if text == argparse.SUPPRESS:
+        return ""
+    try:
+        text = text % dict(vars(action), prog=parser.prog)
+    except (KeyError, TypeError, ValueError):
+        pass
+    return _text(text)
+
+
+def _describe(parser: argparse.ArgumentParser) -> list[str]:
+    """The parser's arguments as a Markdown list, independent of argparse's own help formatter,
+    which changed its layout between Python versions."""
+    lines = []
+    if parser.description:
+        lines += [_text(parser.description), ""]
+    sub = _subparser_action(parser)
+    positionals, options = [], []
+    for action in parser._actions:
+        if action is sub or action.help == argparse.SUPPRESS:
+            continue
+        if action.option_strings:
+            names = ", ".join(f"`{o}`" for o in action.option_strings)
+            if action.nargs != 0:
+                names += f" `{action.metavar or action.dest.upper()}`"
+            options.append((names, _help(parser, action), action))
+        else:
+            positionals.append((f"`{action.metavar or action.dest}`", _help(parser, action), action))
+    for title, items in (("Arguments", positionals), ("Options", options)):
+        if items:
+            lines.append(f"**{title}**\n")
+            for name, text, action in items:
+                extra = f" (choices: {', '.join(map(str, action.choices))})" if action.choices else ""
+                lines.append(f"- {name}: {text}{extra}".rstrip(": "))
+            lines.append("")
+    if sub is not None:
+        helps = {choice.dest: _text(choice.help or "") for choice in sub._choices_actions}
+        lines.append("**Commands**\n")
+        for name in _subparsers(parser):
+            lines.append(f"- `{name}`: {helps.get(name, '')}".rstrip(": "))
+        lines.append("")
+    return lines
 
 
 def _walk(parser: argparse.ArgumentParser, path: list[str], out: list[str]) -> None:
     for name, sub in sorted(_subparsers(parser).items()):
         words = path + [name]
-        depth = min(len(words) + 1, 4)
-        out.append(f"{'#' * depth} `{' '.join(words)}`\n")
-        out.append("```text\n" + sub.format_help().rstrip() + "\n```\n")
+        out.append(f"{'#' * min(len(words) + 1, 4)} `{' '.join(words)}`\n")
+        out += _describe(sub)
         _walk(sub, words, out)
 
 
@@ -51,10 +107,10 @@ def render() -> str:
         f"Generated from WOLF {__version__} by `tools/gen_reference.py`; do not edit by hand. "
         "For prose, see the [man page](../man/wolf.1) and [CLI](../CLI.md).\n",
         "## `wolf`\n",
-        "```text\n" + parser.format_help().rstrip() + "\n```\n",
+        *_describe(parser),
     ]
     _walk(parser, ["wolf"], out)
-    return "\n".join(out).replace("usage: wolf ", "usage: wolf ").rstrip() + "\n"
+    return "\n".join(out).rstrip() + "\n"
 
 
 def main(argv: list[str] | None = None) -> int:
