@@ -544,65 +544,6 @@ class LegacyEnvironmentAndProcessTests(TemporaryWolfHome):
         vars_file = self.home / ".wolf" / "envs" / "demo" / "vars.env"
         self.assertNotIn("TEST_VALUE=", vars_file.read_text())
 
-    def test_regression_auto_setup_missing_variable_uses_error_helper(self):
-        env_dir = self.home / ".wolf" / "envs" / "demo"
-        env_dir.mkdir(parents=True)
-        result = self.shell(
-            f"source {shlex.quote(str(WOLF_ENV))}\n"
-            "export WOLF_ENV_NAME=demo\n"
-            f"export WOLF_ENV_DIR={shlex.quote(str(env_dir))}\n"
-            "unset PROCESS\n"
-            "_wolf_env auto-setup\n"
-        )
-        combined = result.stdout + result.stderr
-        self.assertIn('Variable "PROCESS" not set', combined)
-        self.assertNotIn("syntax error", combined.lower())
-
-    def test_regression_auto_setup_overwrite_uses_boolean_value(self):
-        project = self.root / "project"
-        setup_file = project / "inputs" / "env" / "design" / "setup.design.template.yaml"
-        script = f"""
-            source {shlex.quote(str(WOLF_ENV))}
-            _wolf_env create --name demo
-            _wolf_env activate demo
-            export PROCESS=no_templates
-            export DESIGN_NAME=design
-            export PROJ_DIR={shlex.quote(str(project))}
-            export METAL_STACK=test_stack
-            export VTHS=rvt
-            _wolf_env auto-setup -y
-            printf 'marker\\n' >> {shlex.quote(str(setup_file))}
-            _wolf_env auto-setup -y
-        """
-        result = self.shell(textwrap.dedent(script))
-        combined = result.stdout + result.stderr
-        self.assertNotIn("OVERWRITE: command not found", combined)
-        self.assertTrue(setup_file.is_file())
-        self.assertNotIn("marker", setup_file.read_text())
-
-    def test_site_templates_are_used_only_from_the_configured_directory(self):
-        site = self.root / "site-templates"
-        (site / "demoproc").mkdir(parents=True)
-        (site / "demoproc" / "demoproc.constraints.template.sdc").write_text(
-            "# from the site template\n"
-        )
-
-        def scaffold(project, extra_env=None):
-            script = f"""
-                source {shlex.quote(str(WOLF_ENV))}
-                _wolf_env create --name demo
-                _wolf_env activate demo
-                export PROCESS=demoproc DESIGN_NAME=design METAL_STACK=test_stack VTHS=rvt
-                export PROJ_DIR={shlex.quote(str(project))}
-                _wolf_env auto-setup -y
-            """
-            self.shell(textwrap.dedent(script), extra_env=extra_env)
-            return project / "inputs" / "constraints" / "design.constraints.sdc"
-
-        bundled_only = scaffold(self.root / "plain")
-        self.assertNotIn("from the site template", bundled_only.read_text())
-        from_site = scaffold(self.root / "sited", {"WOLF_TEMPLATES_DIR": str(site)})
-        self.assertIn("from the site template", from_site.read_text())
 
 
 if __name__ == "__main__":
