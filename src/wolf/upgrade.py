@@ -1,38 +1,54 @@
-"""Check for, and install, a newer `wolf` release from GitHub.
+"""Report whether a newer `wolf-eda` release exists on PyPI.
 
-For anyone who installed `wolf` from a built wheel rather than through the
-owner's own `rebuild-wolf` (which builds from a working tree, not a
-release): this checks the project's GitHub Releases for a newer tagged
-build, and can download and `pip install` its wheel asset into the same
-Python environment `wolf` is already running under. Every network call
-goes through a seam (`fetch_latest_release`/`download`/`pip_install`) so
-tests never touch the real network.
+WOLF never installs or replaces itself: an installed version belongs to
+whoever installed it (a user with pipx, or an administrator who keeps one
+environment per version), and replacing files under running work is
+exactly what that arrangement avoids. This module only compares versions
+and builds the command to run. The network call goes through a seam
+(`fetch_pypi_releases`) so tests never touch the real network.
 """
 
 from __future__ import annotations
 
 import json
 import re
-import subprocess
-import sys
-import tempfile
 import urllib.error
 import urllib.request
-from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, NamedTuple, Optional
 
 from wolf import __version__
 
-RELEASES_API_URL = "https://api.github.com/repos/manuelblancovalentin/wolf/releases/latest"
+PYPI_PROJECT = "wolf-eda"
+PYPI_URL = f"https://pypi.org/pypi/{PYPI_PROJECT}/json"
 _TIMEOUT_SECONDS = 10
+
+# The only version forms WOLF publishes: X.Y.Z, X.Y.ZaN, X.Y.ZbN, X.Y.ZrcN.
+_VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:(a|b|rc)(\d+))?$")
+_PHASE = {"a": 0, "b": 1, "rc": 2, None: 3}
 
 
 class UpgradeError(ValueError):
     pass
 
 
-def _default_fetch_latest_release(url: str = RELEASES_API_URL) -> dict[str, Any]:
-    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
+class UpgradeReport(NamedTuple):
+    installed: str
+    latest: str
+    is_newer: bool
+
+
+def parse_version(value: str) -> Optional[tuple[int, int, int, int, int]]:
+    """A sortable key for a published version, or None for any other
+    form (a development build, say), which is never offered."""
+    match = _VERSION.match(value.strip())
+    if match is None:
+        return None
+    major, minor, patch, phase, number = match.groups()
+    return int(major), int(minor), int(patch), _PHASE[phase], int(number or 0)
+
+
+def _default_fetch_pypi_releases(url: str = PYPI_URL) -> dict[str, Any]:
+    request = urllib.request.Request(url, headers={"Accept": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=_TIMEOUT_SECONDS) as response:
             payload = response.read().decode("utf-8")
@@ -47,80 +63,46 @@ def _default_fetch_latest_release(url: str = RELEASES_API_URL) -> dict[str, Any]
     return data
 
 
-def _wheel_asset(release: dict[str, Any]) -> dict[str, Any]:
-    assets = release.get("assets") or []
-    for asset in assets:
-        if isinstance(asset, dict) and str(asset.get("name", "")).endswith(".whl"):
-            return asset
-    raise UpgradeError(f"release {release.get('tag_name', '?')!r} has no .whl asset to install")
-
-
-def _version_from_tag(tag: str) -> str:
-    return tag[1:] if tag.startswith("v") else tag
-
-
-def _parse_version(value: str) -> tuple[int, ...]:
-    """A leading run of dot-separated integers, ignoring anything after
-    the first non-numeric component (e.g. "0.1.0.dev1" -> (0, 1, 0)) --
-    enough to compare real release tags against each other without a
-    third-party version-parsing dependency."""
-    numeric: list[int] = []
-    for part in re.split(r"[.\-]", value):
-        if not part.isdigit():
-            break
-        numeric.append(int(part))
-    return tuple(numeric) or (0,)
-
-
-def _is_newer(candidate: str, current: str) -> bool:
-    return _parse_version(candidate) > _parse_version(current)
+def _available_versions(data: dict[str, Any]) -> list[str]:
+    """Versions with at least one file that is not yanked."""
+    releases = data.get("releases")
+    if not isinstance(releases, dict):
+        raise UpgradeError(f"invalid response from {PYPI_URL}: no release list")
+    available = []
+    for version, files in releases.items():
+        if not isinstance(files, list):
+            continue
+        if any(isinstance(entry, dict) and not entry.get("yanked") for entry in files):
+            available.append(str(version))
+    return available
 
 
 def check_latest(
-    *, fetch_latest_release: Callable[[], dict[str, Any]] = _default_fetch_latest_release,
-) -> tuple[str, str, bool]:
-    """Returns `(installed_version, latest_version, is_newer)`."""
-    release = fetch_latest_release()
-    tag = release.get("tag_name")
-    if not tag:
-        raise UpgradeError("the latest release has no tag_name")
-    latest = _version_from_tag(str(tag))
-    return __version__, latest, _is_newer(latest, __version__)
+    *, fetch_pypi_releases: Callable[[], dict[str, Any]] = _default_fetch_pypi_releases,
+    installed: str = __version__,
+) -> UpgradeReport:
+    """The newest published version this install would move to. A final
+    release is only compared with final releases, as pip does; an
+    install of a pre-release is also offered newer pre-releases."""
+    installed_key = parse_version(installed)
+    candidates = []
+    for version in _available_versions(fetch_pypi_releases()):
+        key = parse_version(version)
+        if key is None:
+            continue
+        if installed_key is not None and installed_key[3] == 3 and key[3] != 3:
+            continue
+        candidates.append((key, version))
+    if not candidates:
+        raise UpgradeError(f"{PYPI_PROJECT} has no release this install could move to on PyPI")
+    key, latest = max(candidates)
+    return UpgradeReport(installed, latest, installed_key is None or key > installed_key)
 
 
-def _default_download(url: str, destination: Path) -> None:
-    try:
-        urllib.request.urlretrieve(url, destination)
-    except urllib.error.URLError as error:
-        raise UpgradeError(f"cannot download {url}: {error}") from error
-
-
-def _default_pip_install(wheel_path: Path) -> None:
-    command = [sys.executable, "-m", "pip", "install", "--upgrade", str(wheel_path)]
-    result = subprocess.run(command, capture_output=True, text=True, check=False)
-    if result.returncode != 0:
-        detail = result.stderr.strip() or result.stdout.strip() or f"exit status {result.returncode}"
-        raise UpgradeError(f"pip install failed: {detail}")
-
-
-def download_and_install(
-    *,
-    fetch_latest_release: Callable[[], dict[str, Any]] = _default_fetch_latest_release,
-    download: Optional[Callable[[str, Path], None]] = None,
-    pip_install: Optional[Callable[[Path], None]] = None,
-) -> str:
-    """Downloads the latest release's wheel asset to a scratch folder and
-    installs it with `pip`, using the current `sys.executable` so it lands
-    in the same environment this `wolf` is already running from. Returns
-    the installed version string. Raises `UpgradeError` on any failure;
-    never partially leaves a half-downloaded wheel installed."""
-    release = fetch_latest_release()
-    asset = _wheel_asset(release)
-    url = asset.get("browser_download_url")
-    if not url:
-        raise UpgradeError(f"asset {asset.get('name', '?')!r} has no download URL")
-    with tempfile.TemporaryDirectory(prefix="wolf-upgrade-") as scratch:
-        wheel_path = Path(scratch) / str(asset["name"])
-        (download or _default_download)(str(url), wheel_path)
-        (pip_install or _default_pip_install)(wheel_path)
-    return _version_from_tag(str(release.get("tag_name", "")))
+def install_commands(version: str) -> tuple[str, str]:
+    """The commands that install exactly `version`, for a pipx install
+    and for a plain pip environment."""
+    return (
+        f'pipx install --force "{PYPI_PROJECT}=={version}"',
+        f'python3 -m pip install "{PYPI_PROJECT}=={version}"',
+    )

@@ -223,11 +223,7 @@
 
 `wolf catalog --json`
 
-- Check whether a newer wolf release is available, without installing it:
-
-`wolf upgrade --check`
-
-- Install the latest wolf release from GitHub (prompts first):
+- Check whether a newer wolf-eda release is on PyPI and print the pinned command that installs it (wolf never installs itself):
 
 `wolf upgrade`
 
