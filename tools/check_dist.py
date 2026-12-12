@@ -255,7 +255,7 @@ def main() -> int:
         return 2
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--python", action="append", default=[], help="interpreter to test with (repeatable)")
-    ap.add_argument("--previous-wheel", help="an earlier release (a wheel file or a requirement such as wolf-eda==0.1.14)")
+    ap.add_argument("--previous-wheel", help="an earlier release (a wheel file or a requirement such as wolf_eda-0.1.6-py3-none-any.whl)")
     ap.add_argument("--work", help="work directory (default: a new temporary one)")
     ap.add_argument("--keep", action="store_true", help="keep the work directory")
     a = ap.parse_args()

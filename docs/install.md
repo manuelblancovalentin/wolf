@@ -25,16 +25,16 @@ releases. To change version, run the install command again with the new version.
 
 | I want | Command |
 |---|---|
-| WOLF for myself | `pipx install "wolf-eda==0.1.14"` |
-| WOLF for every user of this machine | `sudo pipx install --global "wolf-eda==0.1.14"` |
+| WOLF for myself | `pipx install "wolf-eda==0.2.0a1"` |
+| WOLF for every user of this machine | `sudo pipx install --global "wolf-eda==0.2.0a1"` |
 | WOLF on a server, one version at a time | [Managed profile](deploy.md) |
-| WOLF inside a project's virtual environment | `pip install "wolf-eda==0.1.14"` |
+| WOLF inside a project's virtual environment | `pip install "wolf-eda==0.2.0a1"` |
 | To know whether a newer release exists | `wolf upgrade` (reports only, never installs) |
 
 ## 1. Personal
 
 ```bash
-pipx install "wolf-eda==0.1.14"      # or: uv tool install "wolf-eda==0.1.14"
+pipx install "wolf-eda==0.2.0a1"      # or: uv tool install "wolf-eda==0.2.0a1"
 wolf --version
 wolf doctor
 ```
@@ -54,7 +54,7 @@ the program leaves them alone.
 With pipx 1.5 or newer:
 
 ```bash
-sudo pipx install --global "wolf-eda==0.1.14"
+sudo pipx install --global "wolf-eda==0.2.0a1"
 sudo pipx install --global --force "wolf-eda==<version>"   # change version or roll back
 ```
 
@@ -89,7 +89,7 @@ prints where, and pipx links man pages into its own man directory.
 ## Verifying a download
 
 ```bash
-pip download --no-deps "wolf-eda==0.1.14" -d /tmp/wolf-download
+pip download --no-deps "wolf-eda==0.2.0a1" -d /tmp/wolf-download
 sha256sum /tmp/wolf-download/*.whl
 ```
 
@@ -109,8 +109,9 @@ longer installs anything: it prints the pipx command and exits. To move over:
 3. Your data stays where it was. See [compatibility](compatibility.md).
 
 `wolf doctor` reports the Python, the state directory and whether the shell integration
-is installed. The GitHub releases `v0.1.1` to `v0.1.6` predate the formal process: their
-wheels were built locally and are not on PyPI.
+is installed. The GitHub releases `v0.1.0` to `v0.1.6` predate the formal process: their
+wheels were built locally and are not on PyPI. To go back to one, install its wheel from the
+release page, for example `pipx install --force ./wolf_eda-0.1.6-py3-none-any.whl`.
 
 ## Installing unreleased work
 

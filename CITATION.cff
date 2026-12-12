@@ -16,8 +16,8 @@ authors:
     orcid: "https://orcid.org/0000-0002-5298-6225"
     affiliation: Northwestern University
 license: MIT
-version: 0.1.14
-date-released: "2026-12-07"
+version: 0.2.0a1
+date-released: "2026-12-11"
 repository-code: "https://github.com/manuelblancovalentin/wolf"
 url: "https://github.com/manuelblancovalentin/wolf"
 keywords:

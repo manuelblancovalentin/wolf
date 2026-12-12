@@ -1,6 +1,6 @@
 # Command-line reference
 
-Generated from WOLF 0.1.14 by `tools/gen_reference.py`; do not edit by hand. For prose, see the [man page](../man/wolf.1) and [CLI](../CLI.md).
+Generated from WOLF 0.2.0a1 by `tools/gen_reference.py`; do not edit by hand. For prose, see the [man page](../man/wolf.1) and [CLI](../CLI.md).
 
 ## `wolf`
 

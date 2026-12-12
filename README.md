@@ -1,7 +1,7 @@
 # WOLF
 
 <p>
-<a href="https://pypi.org/project/wolf-eda/0.1.14/"><img src="https://img.shields.io/badge/PyPI-0.1.14%20%28alpha%29-blue" alt="PyPI 0.1.14 (alpha)"/></a>
+<a href="https://pypi.org/project/wolf-eda/0.2.0a1/"><img src="https://img.shields.io/badge/PyPI-0.2.0a1%20%28alpha%29-blue" alt="PyPI 0.2.0a1 (alpha)"/></a>
 <a href="https://github.com/manuelblancovalentin/wolf/actions/workflows/ci.yml"><img src="https://github.com/manuelblancovalentin/wolf/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
 <img src="https://img.shields.io/badge/python-3.10%20to%203.14-blue" alt="Python 3.10 to 3.14"/>
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT licence"/></a>
@@ -18,7 +18,7 @@ numbered runs, immutable resolved manifests, snapshots, logs, artifacts, and a
 small semantic status view while delegating synthesis and physical design to
 established flow ecosystems.
 
-> **Status: alpha (0.1.14).** Linux only; Bash is required by `wolf run` and
+> **Status: alpha (0.2.0a1).** Linux only; Bash is required by `wolf run` and
 > `wolf env`. The OpenROAD flow scripts backend is validated on one golden
 > case; the Cadence Flowtool backend is a compatibility path. Interfaces may
 > still change between releases; see [the changelog](CHANGELOG.md).
@@ -36,7 +36,7 @@ WOLF is published on PyPI as **`wolf-eda`**. The `wolf` project on PyPI is a
 different, unrelated package: never `pip install wolf`.
 
 ```bash
-pipx install "wolf-eda==0.1.14"
+pipx install "wolf-eda==0.2.0a1"
 wolf --version
 ```
 

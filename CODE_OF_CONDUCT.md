@@ -48,7 +48,9 @@ community in public spaces.
 ## Enforcement
 
 Report instances of abusive, harassing or otherwise unacceptable behavior to the maintainer,
-privately at CONDUCT_CONTACT_PLACEHOLDER. Use GitHub's "Report content" for a specific comment.
+privately, through [GitHub's private reporting](https://github.com/manuelblancovalentin/wolf/security/advisories/new)
+(the repository's Security tab, then "Report a vulnerability"; say that it is a conduct report).
+Use GitHub's "Report content" for a specific comment.
 All complaints will be reviewed and investigated promptly and fairly, and the privacy and security
 of the reporter will be respected.
 

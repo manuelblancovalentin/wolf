@@ -3,6 +3,54 @@
 All notable user-visible changes to the installed `wolf` CLI and its bundled
 shell/flow files are listed here, newest first.
 
+## 0.2.0a1
+
+First release on PyPI, as `wolf-eda` (import `wolf`, command `wolf`). Alpha: interfaces may still
+change. The releases from 0.1.7 to 0.1.14 below were never published; their changes are part of
+this release.
+
+### Compatibility
+
+- Python 3.10 to 3.14, Linux. **Python 3.9 is no longer supported.**
+- No format identifier changed. Environments written by 0.1.6 are read by this release and the
+  reverse (checked by `tools/check_dist.py`); see `docs/compatibility.md`.
+- Install with `pipx install "wolf-eda==0.2.0a1"`. An unpinned install ignores pre-releases. The
+  `wolf` project on PyPI is an unrelated package.
+
+### Changed behaviour
+
+- `wolf upgrade` no longer downloads or installs anything. It reports whether a newer `wolf-eda`
+  exists on PyPI and prints the commands that install that exact version. `--check` and `-y` are
+  accepted and ignored.
+- `wolf-latest-Linux-x86_64.sh` no longer installs anything: it prints the pipx command and exits
+  1. It is removed in the following release.
+- The shell integration is printed by the installed command: `eval "$(command wolf shell-init
+  bash)"` (or `zsh`). The printed code calls the command that printed it by its full path.
+  `wolf init` adds that line after asking, and rewrites an older block that sourced a file by path.
+- The runtime files (Bash runner, built-in flow, registry, shell integrations) now live inside the
+  package (`wolf/_data`) and are found through `wolf.resources`.
+- The Textual floor is 8.2.
+
+### Added
+
+- `wolf shell-init [bash|zsh]` and `wolf paths` (where the bundled files, man page, quick reference
+  and skills are installed).
+- `wolf doctor` also reports Bash, the bundled runtime files and the shell integration.
+- Documentation: install, managed deployment with locks, quick start, troubleshooting,
+  compatibility, design notes and a generated CLI reference.
+- A release process: rehearsal on TestPyPI, promotion of the same files to PyPI, dependency locks and
+  attestations. See `docs/maintainers/releasing.md`.
+
+### Removed
+
+- The unreachable Bash scripts `wolf.init.sh`, `wolf.process`, `wolf.wizard` and
+  `wolf.autocomplete.sh`, and `autorecursivelink.tcl`.
+- The per-process starter templates (`gf22`, `tsmc28`, `tsmc65`) and `config/technodes`, which held
+  process-specific names, and the Bash `auto-setup` handler of `wolf.env` that needed them,
+  together with `WOLF_TEMPLATES_DIR`. `wolf env auto-setup` as a native command is unchanged.
+- The `rtl/ibex-fabulous-mvp` entry of the built-in registry. A site that has such a package keeps
+  its manifest in its own registry.
+
 ## 0.1.14
 
 - `wolf monitor`: the banner no longer wraps when the window is too

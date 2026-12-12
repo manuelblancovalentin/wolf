@@ -13,7 +13,7 @@ the newest, and one *version DOI* per release.
 | all versions (concept) | | not yet archived |
 
 A row for each release is added after Zenodo archives it. The releases before the formal process
-(`v0.1.1` to `v0.1.6`) are not archived.
+(`v0.1.0` to `v0.1.6`) are not archived.
 
 ## Release history
 

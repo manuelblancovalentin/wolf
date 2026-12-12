@@ -20,13 +20,17 @@ document anywhere unless a command is documented to.
 
 ## Between 0.1.x and 0.2
 
-No on-disk format changed between 0.1.14 and 0.2.0a1. The release changes how WOLF is packaged and
-installed (see [the changelog](../CHANGELOG.md)):
+0.2.0a1 is the first release on PyPI. Earlier versions (the last published one is 0.1.6, a GitHub
+release wheel) were installed some other way, and 0.2.0a1 changes how WOLF is packaged and installed
+(see [the changelog](../CHANGELOG.md)). No format identifier changed.
 
-- **Can the old and the new version share data?** Yes. Environments, packages, registries and runs
-  created by one are read by the other.
-- **Can you roll back?** Yes: install the previous version. Nothing the newer version wrote needs a
-  migration to be read by 0.1.14.
+- **Can the old and the new version share data?** Environments are shared: `tools/check_dist.py`
+  creates one with 0.1.6, upgrades in place, lists and inspects it, creates another with 0.2.0a1, then
+  rolls back and lists both. Packages, registries and runs follow the same rules and are not part of
+  that check.
+- **Can you roll back?** Yes. 0.1.x is not on PyPI, so install the wheel attached to the
+  [GitHub release](https://github.com/manuelblancovalentin/wolf/releases) of the version you want
+  (for example `v0.1.6`). Nothing 0.2.0a1 wrote needed a migration for 0.1.6 to read it.
 - **Removed:** the Bash `auto-setup` handler and the per-process starter files are gone from the
   package. `wolf env auto-setup` is the native command and is unchanged.
 
