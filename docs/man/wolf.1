@@ -648,6 +648,13 @@ Monitor an explicit run directory or active-environment run ID.
 .RI [ bash | zsh ]
 prints the integration for the current shell (or the one named): in-place
 environment activation, the prompt marker and native command completion.
+The printed code calls the command that printed it by its full path, so a
+shell follows the version that was asked for, such as
+.BR wolf-0.2.0a1 ,
+and not whichever
+.B wolf
+comes first in
+.BR PATH .
 Evaluate it from the shell's startup file:
 .PP
 .RS

@@ -139,11 +139,12 @@ class PrivacyTests(unittest.TestCase):
     own runs apply them, and CI applies the generic list."""
 
     SELF = Path(__file__).resolve()
+    DEFINES_PATTERNS = {SELF, (ROOT / "tools" / "check_dist.py").resolve()}  # they state the classes they refuse
 
     def _scan(self, pattern):
         hits = []
         for path in _tracked_files():
-            if path.resolve() == self.SELF:
+            if path.resolve() in self.DEFINES_PATTERNS:
                 continue
             text = _text(path)
             if text is None:
@@ -159,7 +160,7 @@ class PrivacyTests(unittest.TestCase):
     def test_no_email_address_is_published_but_placeholders_and_noreply(self):
         hits = []
         for path in _tracked_files():
-            if path.resolve() == self.SELF:
+            if path.resolve() in self.DEFINES_PATTERNS:
                 continue
             text = _text(path)
             if text is None:
