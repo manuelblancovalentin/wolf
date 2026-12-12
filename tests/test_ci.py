@@ -34,6 +34,9 @@ class WorkflowTests(unittest.TestCase):
         for path in WORKFLOWS:
             document = yaml.safe_load(path.read_text(encoding="utf-8"))
             self.assertIn("permissions", document, path.name)
+            if path.name == "release.yml":  # nothing by default; every job states its own (tests/test_release.py)
+                self.assertEqual(document["permissions"], {})
+                continue
             self.assertEqual(document["permissions"].get("contents"), "read", path.name)
 
     def test_the_matrix_is_the_supported_python_versions(self):

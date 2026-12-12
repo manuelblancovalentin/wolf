@@ -31,18 +31,20 @@ administrator's: pipx does not manage them. Do not mix this layout with profile 
 ## The lock files
 
 Each release page carries one lock per supported Python, for example
-`pylock.wolf-eda-0-2-0a1-py312.toml`, and a `PYLOCK-SHA256SUMS`. A lock
+`pylock.wolf-eda-0-2-0a1-py312-x86_64.toml`, and a `PYLOCK-SHA256SUMS`. A lock
 ([PEP 751](https://peps.python.org/pep-0751/)) names WOLF and each dependency with one wheel, its
-PyPI URL and its SHA-256 hash. WOLF and all its dependencies are pure-Python wheels, so a lock is the
-same on every Linux architecture. A lock is for one Python; installers enforce it. Keep its file
-name: pip and pipx recognize a lock by the name `pylock.<name>.toml`.
+PyPI URL and its SHA-256 hash. A lock is for one Python, which installers enforce, and for one CPU
+architecture: WOLF itself is a pure-Python wheel, but its dependency PyYAML has only compiled wheels.
+The release provides `x86_64` locks. On an `aarch64` machine, make a lock of your own with
+`python tools/release_check.py lock` from a checkout of the release tag, or install without a lock
+(profile 2). Keep the file name: pip and pipx recognize a lock by the name `pylock.<name>.toml`.
 
 **Check that a lock is genuine** before installing from it:
 
 1. It was made by the release workflow (needs a recent GitHub CLI):
 
    ```bash
-   gh attestation verify pylock.wolf-eda-0-2-0a1-py312.toml --repo manuelblancovalentin/wolf
+   gh attestation verify pylock.wolf-eda-0-2-0a1-py312-x86_64.toml --repo manuelblancovalentin/wolf
    ```
 
 2. It is the file the release lists: compare `sha256sum <lock>` with `PYLOCK-SHA256SUMS`.
@@ -62,7 +64,7 @@ its version.
 ```bash
 V=0.2.0a1
 PY=/usr/bin/python3.12
-LOCK=pylock.wolf-eda-${V//./-}-py312.toml      # downloaded and checked as above
+LOCK=pylock.wolf-eda-${V//./-}-py312-x86_64.toml      # downloaded and checked as above
 umask 022
 pipx install --global --python "$PY" --suffix="-$V" --lock "$LOCK" "wolf-eda==$V"
 pipx pin --global "wolf-eda-$V"
