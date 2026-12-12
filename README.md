@@ -1,5 +1,12 @@
 # WOLF
 
+<p>
+<a href="https://pypi.org/project/wolf-eda/0.1.14/"><img src="https://img.shields.io/badge/PyPI-0.1.14%20%28alpha%29-blue" alt="PyPI 0.1.14 (alpha)"/></a>
+<a href="https://github.com/manuelblancovalentin/wolf/actions/workflows/ci.yml"><img src="https://github.com/manuelblancovalentin/wolf/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
+<img src="https://img.shields.io/badge/python-3.10%20to%203.14-blue" alt="Python 3.10 to 3.14"/>
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT licence"/></a>
+</p>
+
 WOLF is a reproducible, technology-agnostic environment manager and execution
 layer for digital implementation flows. It describes an ASIC experiment once,
 then resolves its design, technology, flow, packages, backend configuration,
@@ -11,18 +18,52 @@ numbered runs, immutable resolved manifests, snapshots, logs, artifacts, and a
 small semantic status view while delegating synthesis and physical design to
 established flow ecosystems.
 
-## Quick demo
+> **Status: alpha (0.1.14).** Linux only; Bash is required by `wolf run` and
+> `wolf env`. The OpenROAD flow scripts backend is validated on one golden
+> case; the Cadence Flowtool backend is a compatibility path. Interfaces may
+> still change between releases; see [the changelog](CHANGELOG.md).
 
-Install WOLF from a clone:
+## Contents
+
+[Install](#install) · [Quick start](#quick-start) · [Mental model](#mental-model) ·
+[Environments, runs and reproducibility](#environments-runs-and-reproducibility) ·
+[Packages and registries](#packages-and-registries) · [How to](#how-to) ·
+[Documentation](#documentation) · [Citing](#citing) · [Licence](#licence)
+
+## Install
+
+WOLF is published on PyPI as **`wolf-eda`**. The `wolf` project on PyPI is a
+different, unrelated package: never `pip install wolf`.
 
 ```bash
-python3 -m pip install -e .
+pipx install "wolf-eda==0.1.14"
 wolf --version
-wolf init
 ```
 
-Install the built-in, pinned packages and create an environment from
-[`examples/ibex-asap7-orfs/wolf.yaml`](examples/ibex-asap7-orfs/wolf.yaml):
+Pre-releases are installed by naming the exact version, as above. An unpinned
+`pip install wolf-eda` ignores pre-releases, and `pipx upgrade` only selects
+final releases, so to move to another version run the same command with that
+version. [docs/install.md](docs/install.md) covers all three install profiles
+(personal, global, managed), upgrading, rolling back and removal, and
+[docs/deploy.md](docs/deploy.md) the managed profile for servers.
+
+## Quick start
+
+Everything here runs offline, in a throw-away state directory, and needs no EDA
+software:
+
+```bash
+export WOLF_HOME="$(mktemp -d)"   # state for this tour only
+wolf doctor
+wolf env create demo
+wolf env list
+wolf info demo
+wolf backend list
+```
+
+`wolf doctor` reports your Python, Bash, container runtime and state
+directory; `wolf env list` ends with `demo`. A full run with the open-source
+flow follows [the Ibex/ASAP7 example](examples/ibex-asap7-orfs/README.md):
 
 ```bash
 wolf install flow/orfs
@@ -35,10 +76,12 @@ wolf run -y
 wolf status
 ```
 
-The example uses a 1050 ps clock and the Ibex, ASAP7, and ORFS packages. A
-WOLF environment is configuration, not a Python virtual environment. Activation
-selects configuration and does not change directory. Execution location does
-not define experiment location.
+The example uses a 1050 ps clock and the Ibex, ASAP7, and ORFS packages, and
+needs network access once, plus Docker or Podman. A WOLF environment is
+configuration, not a Python virtual environment. Activation selects
+configuration and does not change directory. Execution location does not define
+experiment location. (`wolf activate` needs the shell integration:
+`eval "$(wolf shell-init bash)"`, or `zsh`.)
 
 ## Mental model
 
@@ -131,18 +174,18 @@ by WOLF or committed to `registry/`. A `local-path` package source instead
 references an already-resident absolute directory as-is:
 
 ```yaml
-# /somewhere/not/in/git/local-registry/pdk/tsmc65.yaml
+# /somewhere/not/in/git/local-registry/pdk/my-pdk.yaml
 schema_version: 1
 kind: pdk
-name: tsmc65
-description: Site-local TSMC 65LP digital timing libraries
+name: my-pdk
+description: Site-local digital timing libraries
 source:
   type: local-path
   root: /path/to/institutional/pdk/root
   revision: site-label-or-version
 metadata:
   technology:
-    name: tsmc65
+    name: my-pdk
     timing:
       corner: typical
       libraries:
@@ -151,11 +194,11 @@ metadata:
 
 ```bash
 wolf registry add site-pdk /somewhere/not/in/git/local-registry --type local
-wolf install pdk/tsmc65
-wolf env set my-environment technology "{package: pdk/tsmc65}"
+wolf install pdk/my-pdk
+wolf env set my-environment technology "{package: pdk/my-pdk}"
 ```
 
-See [Packages](PACKAGES.md) for the full `local-path` schema.
+See [Packages](docs/PACKAGES.md) for the full `local-path` schema.
 
 **Create and customize a flow without forking the shared base.**
 
@@ -169,7 +212,7 @@ wolf flow init my-flow \
 ```
 
 Edit anything under `--to` freely — cell lists, steps, whatever the project
-needs — then commit it inside your own project repo. See [Flows](FLOWS.md).
+needs — then commit it inside your own project repo. See [Flows](docs/FLOWS.md).
 
 **Add a flow or PDK registry and install from it.**
 
@@ -219,7 +262,7 @@ backend:
         hdl_max_memory_address_range: 65536
 ```
 
-See [Genus attribute overrides](CADENCE_GENUS.md#genus-attribute-overrides).
+See [Genus attribute overrides](docs/CADENCE_GENUS.md#genus-attribute-overrides).
 
 **Run real Genus synthesis, not just elaboration.**
 
@@ -238,8 +281,8 @@ hierarchy, and message reports. See
 
 ## Configuration and setup
 
-`wolf init` creates persistent XDG-style configuration and can explicitly
-install an idempotent Bash or Zsh integration hook. `wolf config list` shows
+`wolf init` creates persistent XDG-style configuration and can, after asking,
+add one line to your Bash or zsh startup file (`eval "$(wolf shell-init bash)"`). `wolf config list` shows
 the effective paths and runtime preference. Users normally do not need to set
 `WOLF_HOME`; it remains available as a compatibility/testing override.
 
@@ -293,15 +336,22 @@ validated.
 
 ## Documentation
 
-- [Architecture](docs/ARCHITECTURE.md)
-- [Environments](docs/ENVIRONMENTS.md)
-- [Packages](docs/PACKAGES.md)
-- [Registries](docs/REGISTRIES.md)
-- [Flows](docs/FLOWS.md)
-- [Configuration](docs/CONFIGURATION.md)
-- [ORFS backend](docs/ORFS.md)
-- [Cadence Genus backend](docs/CADENCE_GENUS.md)
-- [Testing](docs/TESTING.md)
-- [Runnable example](examples/ibex-asap7-orfs/README.md)
-- [Man page](docs/man/wolf.1)
+- [Install](docs/install.md) and [Deploying on a server](docs/deploy.md)
+- [Quick start](docs/quickstart.md) and [Troubleshooting](docs/troubleshooting.md)
+- [Architecture](docs/ARCHITECTURE.md) and [Compatibility](docs/compatibility.md)
+- [Environments](docs/ENVIRONMENTS.md), [Packages](docs/PACKAGES.md), [Registries](docs/REGISTRIES.md), [Flows](docs/FLOWS.md)
+- [Configuration](docs/CONFIGURATION.md), [CLI](docs/CLI.md) and the generated [CLI reference](docs/reference/cli.md)
+- [ORFS backend](docs/ORFS.md) and [Cadence Genus backend](docs/CADENCE_GENUS.md)
+- [Testing](docs/TESTING.md), [Roadmap](docs/ROADMAP.md) and [runnable example](examples/ibex-asap7-orfs/README.md)
+- Man page: [docs/man/wolf.1](docs/man/wolf.1) (installed with the package; `man wolf`)
 
+## Citing
+
+If you use WOLF in your research, cite the version you used; each release is
+archived on Zenodo. See [docs/citation.md](docs/citation.md) and
+[CITATION.cff](CITATION.cff).
+
+## Licence
+
+[MIT](LICENSE). Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md),
+[SECURITY.md](SECURITY.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
