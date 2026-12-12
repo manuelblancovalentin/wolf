@@ -1,11 +1,20 @@
-# WOLF
+<div align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/manuelblancovalentin/wolf/main/docs/static/img/wolf-logo.png">
+    <img src="https://raw.githubusercontent.com/manuelblancovalentin/wolf/main/docs/static/img/wolf-logo-animated.webp" alt="WOLF" width="540" />
+  </picture>
 
-<p>
-<a href="https://pypi.org/project/wolf-eda/0.2.0a1/"><img src="https://img.shields.io/badge/PyPI-0.2.0a1%20%28alpha%29-blue" alt="PyPI 0.2.0a1 (alpha)"/></a>
-<a href="https://github.com/manuelblancovalentin/wolf/actions/workflows/ci.yml"><img src="https://github.com/manuelblancovalentin/wolf/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
-<img src="https://img.shields.io/badge/python-3.10%20to%203.14-blue" alt="Python 3.10 to 3.14"/>
-<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT licence"/></a>
-</p>
+  <p><strong>Reproducible environments and run tracking for ASIC implementation flows.</strong></p>
+
+  <p>
+    <a href="https://pypi.org/project/wolf-eda/0.2.0a1/"><img src="https://img.shields.io/badge/PyPI-0.2.0a1%20%28alpha%29-blue" alt="PyPI 0.2.0a1 (alpha)"/></a>
+    <a href="https://github.com/manuelblancovalentin/wolf/actions/workflows/ci.yml"><img src="https://github.com/manuelblancovalentin/wolf/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
+    <img src="https://img.shields.io/badge/python-3.10%20to%203.14-blue" alt="Python 3.10 to 3.14"/>
+    <a href="https://github.com/manuelblancovalentin/wolf/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT licence"/></a>
+  </p>
+</div>
+
+---
 
 WOLF is a reproducible, technology-agnostic environment manager and execution
 layer for digital implementation flows. It describes an ASIC experiment once,
