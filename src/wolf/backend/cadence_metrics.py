@@ -1,5 +1,5 @@
 """The real per-step QoR tree inside Cadence Flowtool's own
-`flow.metrics` -- confirmed real against an actual run (efpga_fabric.9):
+`flow.metrics` -- confirmed real against an actual run:
 a top-level `snapshots` list holds one entry per completed stage, each
 with its own nested `snapshots` (its real steps) and `metrics` (that
 step's own real name/value pairs), plus a top-level `metric_cfgs` list

@@ -192,7 +192,7 @@ class MonitorAppTests(unittest.TestCase):
         reports.mkdir(parents=True)
         (reports / "area.syn_generic.rpt").write_text(
             "-------------------------------------------------------------\n"
-            "ESP_ASIC_TOP                 3286713 24485968.048    87.318  24486055.365 \n",
+            "SOC_TOP                 3286713 24485968.048    87.318  24486055.365 \n",
             encoding="utf-8",
         )
         (reports / "timing.syn_generic.rpt").write_text(

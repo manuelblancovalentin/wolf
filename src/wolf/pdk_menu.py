@@ -3204,7 +3204,7 @@ def open_pdk_menu(name: Optional[str] = None) -> None:
             raise ValueError(f"invalid registry choice: {choice!r}") from None
 
     source_root = input(
-        f"Local filesystem root for pdk/{package_name}'s real files (e.g. /asic/Library/...): "
+        f"Local filesystem root for pdk/{package_name}'s real files (e.g. /path/to/library): "
     ).strip()
     if not source_root or not Path(source_root).is_absolute():
         raise ValueError("pdk source root must be a nonempty absolute path")

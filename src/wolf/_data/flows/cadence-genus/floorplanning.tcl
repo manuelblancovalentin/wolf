@@ -26,8 +26,8 @@
 # post-synthesis constraint patches, and non-default clock routing rules
 # are inherently project-specific data WOLF does not resolve, and
 # PPA_recipe_set_path_group_options is institution-specific Tcl (the
-# reference flow's own comments mark its init_innovus sibling as "Legacy
-# from GF22NM") that WOLF has no visibility into and should not guess at.
+# reference flow's own comments mark its init_innovus sibling as legacy)
+# that WOLF has no visibility into and should not guess at.
 #
 # This is a real, editable part of the flow, not generated output; see
 # presentation.tcl's header for how to fork it.

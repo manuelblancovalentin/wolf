@@ -27,7 +27,7 @@ technology:
 flow:
   package: flow/orfs
 workspace:
-  root: /projects/eda-work
+  root: /path/to/work
 constraints:
   clocks:
     - name: core_clock

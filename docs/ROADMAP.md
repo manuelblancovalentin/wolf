@@ -44,7 +44,7 @@ Add tests around the behavior users and future backends depend on:
 
 Use temporary directories and fake tool commands where possible. Institutional Cadence integration tests may be separately gated, but core characterization must run without proprietary data.
 
-Exit criterion: the important intended behavior in `docs/RECON.md` is executable as a regression suite, and tests distinguish intended behavior from known bugs.
+Exit criterion: the important intended behavior of the legacy implementation is executable as a regression suite, and tests distinguish intended behavior from known bugs.
 
 ### 2. Fix confirmed high-risk P0 defects
 

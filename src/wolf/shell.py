@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 import os
+import shlex
 import subprocess
+import sys
 import sysconfig
 
 from wolf.resources import data_path
@@ -46,14 +48,32 @@ def detect_shell() -> str | None:
     return None
 
 
-def integration_text(shell: str) -> str:
-    """The shell code that `wolf shell-init <shell>` prints."""
+def invoked_command() -> str | None:
+    """The absolute path this `wolf` was started by, when it was started by
+    a command named wolf (`wolf`, or a versioned `wolf-0.2.0`); None when
+    run any other way, for example `python -m wolf.cli`."""
+    name = Path(sys.argv[0]).name if sys.argv and sys.argv[0] else ""
+    if not (name == "wolf" or name.startswith("wolf-")):
+        return None
+    path = Path(os.path.abspath(sys.argv[0]))
+    return str(path) if path.is_file() else None
+
+
+def integration_text(shell: str, command: str | None = None) -> str:
+    """The shell code that `wolf shell-init <shell>` prints. It calls the
+    command that printed it by its full path, so a shell follows the version
+    that was asked (a versioned install, an administrator's link) and not
+    whichever `wolf` PATH lists first at that moment."""
     if shell not in {"bash", "zsh"}:
         raise ValueError("WOLF shell integration currently supports Bash and zsh")
     script = integration_path(shell)
     if not script.is_file():
         raise ValueError(f"WOLF {shell} integration is unavailable: {script}")
-    return script.read_text(encoding="utf-8")
+    text = script.read_text(encoding="utf-8")
+    command = command or invoked_command()
+    if command:
+        text = text.replace('    command wolf "$@"', f'    {shlex.quote(command)} "$@"', 1)
+    return text
 
 
 def rc_block(shell: str) -> str:

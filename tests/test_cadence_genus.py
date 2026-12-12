@@ -524,13 +524,13 @@ class GenusSetupYamlFragmentTests(GenusFixtureTestCase):
         fragment = self._fragment("io_lib_dir: ${IO_LIB_DIR}\n")
         technology = ResolvedTechnology(
             package="pdk/demo", revision="1", name="demo", root=self.root,
-            setup_yaml_fragment=fragment, generic={"IO_LIB_DIR": "/asic/Library/TSMC/io"},
+            setup_yaml_fragment=fragment, generic={"IO_LIB_DIR": "/vendor/Library/io"},
         )
         inputs = prepare_genus_inputs(
             self._context(technology=technology), self.root / "backend" / "cadence-genus",
         )
         setup_text = inputs.setup_yaml.read_text(encoding="utf-8")
-        self.assertIn("io_lib_dir: /asic/Library/TSMC/io", setup_text)
+        self.assertIn("io_lib_dir: /vendor/Library/io", setup_text)
 
     def test_unresolvable_token_is_flagged_not_left_blank(self):
         fragment = self._fragment("io_lib_dir: ${IO_LIB_DIR}\n")
@@ -2294,7 +2294,7 @@ class GenusFlowTclSyntaxTests(GenusFixtureTestCase):
     (and cannot) verify real -write_db/-owner/checkpoint-resume semantics,
     or real attribute plumbing (flow_report_directory etc), which only
     Flowtool's own runtime provides. See docs/CADENCE_GENUS.md for the
-    actual stub-design validation procedure to run on Kona before trusting
+    actual stub-design validation procedure to run on a real installation before trusting
     this against a real design.
     """
 
@@ -4112,9 +4112,9 @@ _REAL_AREA_REPORT = """\
 
                                  Instance                                                        Module                        Cell Count   Cell Area   Net Area    Total Area
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-ESP_ASIC_TOP                                                                                                                      3286713 24485968.048    87.318  24486055.365
-  fpga_data_pad                                                            iopadv                                                      64      224.651     0.000       224.651
-    v[0].x0                                                                iopad_0_63                                                   1        3.510     0.000         3.510
+SOC_TOP                                                                                                                      3286713 24485968.048    87.318  24486055.365
+  pad_block                                                                pad_cell                                                     64      224.651     0.000       224.651
+    v[0].x0                                                                pad_0_63                                                   1        3.510     0.000         3.510
 """
 
 _REAL_TIMING_REPORT = """\
@@ -4135,7 +4135,7 @@ _REAL_TIMING_REPORT = """\
 """
 
 _REAL_POWER_REPORT = """\
-Instance: /ESP_ASIC_TOP
+Instance: /SOC_TOP
 Power Unit: W
 PDB Frames: /stim#0/frame#0
   -------------------------------------------------------------------------
@@ -4413,7 +4413,7 @@ class ProjectFlowStageNameCollisionTests(unittest.TestCase):
 
 
 class FlowkitYamlFlowTests(unittest.TestCase):
-    """Real bug: CERN's hep-digital-flow-tsmc-28nm recipe (and any other
+    """Real bug: a project flow recipe (and any other
     Flowkit-style project flow) declares its flow structure directly in
     the rendered flow.<design>.yaml's own `flows:` key (steps nested as
     single-key mappings), with `flow_current:` itself a YAML list of
@@ -4424,7 +4424,7 @@ class FlowkitYamlFlowTests(unittest.TestCase):
     flow_current_name's old string-only handling silently returned "-"
     (the first token after the YAML list's own newline) as the top flow
     name. Both together left every stage showing the bundled tree, or
-    nothing at all, for a real live run (efpga_fabric.10) stuck at
+    nothing at all, for a real live run (design_core.10) stuck at
     "prects" -- the real stage whose real own members (block_start,
     init_innovus, init_design_requirements, add_clock_spec, ...,
     block_finish, report_place_subflow) this fixture mirrors exactly."""
@@ -4432,16 +4432,16 @@ class FlowkitYamlFlowTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="wolf-genus-flowkit-")
         self.root = Path(self.temporary.name)
-        self.run_directory = self.root / "work" / "efpga_fabric.10"
+        self.run_directory = self.root / "work" / "design_core.10"
         self.run_directory.mkdir(parents=True)
         self.scripts_directory = self.run_directory / "scripts.1"
         self.scripts_directory.mkdir()
         # Deliberately no create_flow at all -- this project's own flow
-        # structure lives entirely in flow.efpga_fabric.yaml below.
+        # structure lives entirely in flow.design_core.yaml below.
         (self.scripts_directory / "common_flows.tcl").write_text(
             "# no create_flow here -- Flowkit declares flows in YAML\n", encoding="utf-8",
         )
-        flow_yaml = self.run_directory / "flow.efpga_fabric.yaml"
+        flow_yaml = self.run_directory / "flow.design_core.yaml"
         flow_yaml.write_text(
             "flow_current:\n"
             "  - synthesis\n"
@@ -4512,7 +4512,7 @@ class FlowkitYamlFlowTests(unittest.TestCase):
 
     def test_flow_current_name_reads_a_yaml_list_as_the_synthetic_container(self):
         from wolf.backend.cadence_genus import flow_current_name
-        flow_yaml = self.run_directory / "flow.efpga_fabric.yaml"
+        flow_yaml = self.run_directory / "flow.design_core.yaml"
         self.assertEqual(flow_current_name(flow_yaml), "flow_current")
 
     def test_run_stage_order_derives_every_real_stage_from_the_yaml_flows_key(self):
@@ -4574,14 +4574,14 @@ class GenusRunStageTimestampsTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="wolf-genus-stage-times-")
         self.root = Path(self.temporary.name)
-        self.run_directory = self.root / "work" / "efpga_fabric.10"
+        self.run_directory = self.root / "work" / "design_core.10"
         self.run_directory.mkdir(parents=True)
         self.scripts_directory = self.run_directory / "scripts.1"
         self.scripts_directory.mkdir()
         (self.scripts_directory / "common_flows.tcl").write_text(
             "# no create_flow here -- Flowkit declares flows in YAML\n", encoding="utf-8",
         )
-        flow_yaml = self.run_directory / "flow.efpga_fabric.yaml"
+        flow_yaml = self.run_directory / "flow.design_core.yaml"
         flow_yaml.write_text(
             "flow_current:\n"
             "  - implementation\n"

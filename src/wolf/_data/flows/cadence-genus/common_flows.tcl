@@ -9,11 +9,10 @@
 # template (`write_flow_template -type stylus -tools {genus innovus}`):
 # the attribute definitions and flow_header_tcl below are its generic
 # bookkeeping, unchanged. init_innovus_yaml/PPA_recipe_*/
-# TSMC65_base_recipe_init_innovus (the vendor template's own init_innovus
+# base_recipe_init_innovus (the vendor template's own init_innovus
 # sub-steps) are explicitly legacy content from an unrelated process node
-# (self-marked "Legacy from GF22NM" in the reference flow this was
-# adapted from), not real TSMC65/Cadence vendor content -- dropped rather
-# than ported; WOLF's own lightweight init_innovus (floorplanning.tcl)
+# (self-marked as legacy in the reference flow this was adapted from), not
+# vendor content for the process in use -- dropped rather than ported; WOLF's own lightweight init_innovus (floorplanning.tcl)
 # covers the per-stage re-init role instead. TMR is dropped per explicit
 # instruction, not an oversight.
 #

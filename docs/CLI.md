@@ -91,14 +91,13 @@ immediately rather than after the next `wolf activate`/`deactivate`.
 `WOLF_ACTIVE_ENV` is a stable, documented contract: set to the active
 environment's name exactly while one is active, and unset otherwise -- any
 tool may read it to know whether a WOLF environment is active. One such
-tool is kona's `proj`: while a `proj` environment is active, `proj` draws
-its own prompt segment and may include a wolf emoji (🐺, wolf's entry in
-the shared emoji list documented in kona's `docs/prompt-markers.md`) in
-place of WOLF's own marker. `proj` tells WOLF this is happening via
+tool is a project-environment manager that, while one of its environments
+is active, draws its own prompt segment and may include a wolf emoji (🐺)
+in place of WOLF's own marker. It tells WOLF this is happening via
 `PROJ_PROMPT_TOKENS` (space-separated token names it is currently drawing);
 WOLF hides its own marker whenever `wolf` appears in that list, and shows it
-exactly as it would outside `proj` otherwise. WOLF never invokes `proj`
-itself to check this -- it only reads the variable `proj` already exports.
+exactly as it would outside that tool otherwise. WOLF never invokes the tool
+to check this -- it only reads the variable it already exports.
 
 ## Shell completion
 

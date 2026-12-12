@@ -55,7 +55,7 @@ _MAX_STEP_BODY_LINES = 400
 
 def _default_flow_steps_files(document: Any, flow_yaml: Path) -> list[Path]:
     """The real Tcl files a YAML-native flow's own top-level
-    `default_flow_steps:` key declares (confirmed real, e.g. CERN's
+    `default_flow_steps:` key declares (confirmed real, e.g. a project's
     own `flow.template.yaml`) -- absolute paths used as-is, a relative
     one resolved against `flow_yaml`'s own directory. `[]` when the
     document has no such key, the caller's own signal to fall back to

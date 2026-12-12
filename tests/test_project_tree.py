@@ -6,8 +6,7 @@ from wolf.project_tree import scan_design, scan_project_tree
 
 
 class ProjectTreeScanTests(unittest.TestCase):
-    """Built against a real legacy WOLF project tree
-    (sandboxes/manuelbv/wolf_tutorials/ALU): per-design subdirectories for
+    """Built against a real legacy WOLF project tree: per-design subdirectories for
     most categories, but a flat <design>.constraints.sdc file for
     constraints specifically -- both shapes have to resolve to the same
     design name."""
@@ -38,7 +37,7 @@ class ProjectTreeScanTests(unittest.TestCase):
     def test_mixed_subdirectory_and_flat_file_shapes_both_resolve_to_the_design_name(self):
         """hdl/hvt as a per-design subdirectory, constraints as a flat
         <design>.constraints.sdc file -- the real shape found in
-        sandboxes/manuelbv/wolf_tutorials/ALU, not a synthetic
+        a real legacy project tree, not a synthetic
         simplification."""
         self._touch("inputs/hdl/ALU_MIPS_32b/top.sv")
         self._touch("inputs/constraints/ALU_MIPS_32b.constraints.sdc")
@@ -92,32 +91,6 @@ class ProjectTreeScanTests(unittest.TestCase):
         self.assertEqual(design.output_run_count, 0)
         self.assertEqual(design.workspace_run_count, 0)
 
-
-@unittest.skipUnless(
-    Path("/mnt/raid0/asic/projects/NU/sandboxes/manuelbv/wolf_tutorials/ALU").is_dir(),
-    "only runs on kona, against the real legacy ALU_MIPS_32b tutorial tree",
-)
-class RealAluTreeScanTests(unittest.TestCase):
-    """Characterization test against the actual tree this module's shape
-    was derived from -- read-only, asserts on what's really there."""
-
-    ROOT = Path("/mnt/raid0/asic/projects/NU/sandboxes/manuelbv/wolf_tutorials/ALU")
-
-    def test_shallow_scan_finds_the_one_real_design(self):
-        scan = scan_project_tree(self.ROOT)
-        self.assertTrue(scan.inputs_exists)
-        self.assertTrue(scan.workspace_exists)
-        self.assertEqual(scan.design_names, ("ALU_MIPS_32b",))
-        # "flows" is a newer category than this real tutorial tree predates;
-        # legitimately missing until `wolf env auto-setup`/`wolf flow
-        # snapshot` is run against it.
-        self.assertEqual(scan.designs_missing_categories("ALU_MIPS_32b"), ("flows",))
-
-    def test_deep_scan_matches_the_real_file_counts(self):
-        design = scan_design(self.ROOT, "ALU_MIPS_32b")
-        self.assertEqual(len(design.hdl_files), 10)
-        self.assertEqual(len(design.constraint_files), 1)
-        self.assertEqual(design.workspace_run_count, 8)
 
 
 if __name__ == "__main__":

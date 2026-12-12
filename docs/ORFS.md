@@ -152,7 +152,7 @@ that name and refuses to run if the corresponding ORFS `results` or `reports`
 directory already exists. It never runs an ORFS clean target.
 
 ```bash
-cd /projects/wolf
+cd /path/to/wolf
 export ORFS_ROOT=/path/to/OpenROAD-flow-scripts/flow
 tests/integration/run_orfs_ibex
 ```

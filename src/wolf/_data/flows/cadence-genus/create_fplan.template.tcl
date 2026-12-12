@@ -16,8 +16,7 @@
 # iterating: step 0 removes whatever a previous run of this script left
 # behind first.
 #
-# Adapted from a real pad-less TSMC65 floorplan (ESP_ASIC_TOP, 8-metal
-# stack) -- die/core sizing, PG net creation, and the M1-rail-plus-stripe
+# Adapted from a real pad-less floorplan script -- die/core sizing, PG net creation, and the M1-rail-plus-stripe
 # power grid are unchanged from that design's own script; design-specific
 # tile regions and per-tile pin ownership were stripped out into the
 # fill-in section below.
@@ -114,7 +113,7 @@ fp_info [format "die %.0f x %.0f um" $die_w $die_h]
 
 # ---- 2. YOUR DESIGN GOES HERE ---------------------------------------------------------------------
 # Everything above is generic; everything below this point is design-specific and left for you to
-# fill in. A real example (ESP_ASIC_TOP) did, roughly, in this order:
+# fill in. A real example did, roughly, in this order:
 #   a. Divide the core bbox into regions, one per top-level hierarchy/tile, sized from each one's
 #      synthesized cell area (reports/area.<stage>.rpt) -- keeps the regions proportionate without
 #      hardcoding absolute coordinates.
@@ -123,7 +122,7 @@ fp_info [format "die %.0f x %.0f um" $die_w $die_h]
 #        update_group -name fp_<name> -add -objs [get_db hinsts <hierarchy glob>]
 #   c. Pins, grouped by which region/hierarchy owns them (from the synthesized netlist's own port
 #      names or hierarchy, not guessed), spread evenly over each owning edge with edit_pin -- see
-#      ESP_ASIC_TOP's own create_fplan.tcl (inputs/scripts/<design>/) for a complete worked example,
+#      a design's own create_fplan.tcl (inputs/scripts/<design>/) for a complete worked example,
 #      including handling both small (<=3 pins, spacing-based) and large (range-based) groups.
 #   d. Hard macros, if any, placed explicitly (create_inst/place_inst or floorplan regions) --
 #      skipped entirely in the example above since that design has none.

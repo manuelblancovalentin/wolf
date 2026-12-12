@@ -86,7 +86,7 @@
 
 - Describe a flow package's own real stage/step structure and step bodies:
 
-`wolf flow describe {{flow/cern-tsmc28-efpga-fabric}} --json`
+`wolf flow describe {{flow/my-flow}} --json`
 
 - List all pdk/* registry manifests, or show one in detail:
 
@@ -239,7 +239,7 @@
 
 `wolf registry list`
 
-`wolf registry add {{lab}} {{/projects/eda/wolf-registry}} --type local`
+`wolf registry add {{lab}} {{/path/to/wolf-registry}} --type local`
 
 `wolf registry sync {{shared}}`
 

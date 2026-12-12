@@ -18,11 +18,11 @@ _wolf_command() {
     command wolf "$@"
 }
 
-# proj (kona's project/environment manager) owns the prompt while one of its
-# own environments is active, and draws a wolf emoji of its own in that case
-# (PROJ_PROMPT_TOKENS, space-separated token names, set while proj is active
-# and removed on proj deactivate -- see docs/CLI.md's "Active environments").
-# Never calls proj itself -- it only reads the variable proj already exports.
+# Another prompt manager may own the prompt while one of its own environments
+# is active and draw a wolf emoji of its own in that case. It says so through
+# PROJ_PROMPT_TOKENS (space-separated token names it is drawing, set while it
+# is active and removed when it deactivates; see docs/CLI.md's "Active
+# environments"). WOLF never calls that tool: it only reads the variable.
 _wolf_hidden_by_proj() {
     case " ${PROJ_PROMPT_TOKENS-} " in
         *" wolf "*) return 0 ;;

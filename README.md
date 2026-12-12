@@ -305,4 +305,3 @@ validated.
 - [Runnable example](examples/ibex-asap7-orfs/README.md)
 - [Man page](docs/man/wolf.1)
 
-Longer-term design topics are outlined in [the white-paper outline](docs/WHITEPAPER_OUTLINE.md).

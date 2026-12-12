@@ -42,12 +42,12 @@ class DigestBackfillTests(unittest.TestCase):
         reports = self.run_directory / "reports" / "DRC"
         reports.mkdir(parents=True)
         (reports / "check.rpt").write_text(
-            "net LIBRARYNET_1 at /asic/Library/secret\nTotal Violations: 2\n", encoding="utf-8",
+            "net LIBRARYNET_1 at /vendor/Library/secret\nTotal Violations: 2\n", encoding="utf-8",
         )
         result = self._run(str(self.run_directory))
         self.assertEqual(result.returncode, 0, msg=result.stderr)
         self.assertNotIn("LIBRARYNET_1", result.stdout)
-        self.assertNotIn("/asic/Library", result.stdout)
+        self.assertNotIn("/vendor/Library", result.stdout)
         self.assertNotIn("2", result.stdout.split("digest_bytes=")[0].split("drc_found=")[1])
 
     def test_a_run_directory_that_cannot_be_written_to_is_reported_and_does_not_stop_the_batch(self):

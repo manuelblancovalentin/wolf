@@ -5,7 +5,7 @@ The committed `builtin` registry is always available. Phase 1 also supports
 configured `local` trees and `git` checkouts:
 
 ```bash
-wolf registry add lab /projects/eda/wolf-registry --type local
+wolf registry add lab /path/to/wolf-registry --type local
 wolf registry add shared git@host:group/wolf-registry.git --type git
 wolf registry sync shared
 wolf registry list

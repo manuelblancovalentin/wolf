@@ -491,13 +491,13 @@ class PdkCommandTests(unittest.TestCase):
         self._write_manifest("flatpdk")
         manifest_path = self.registry / "pdk" / "flatpdk.yaml"
         document = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
-        document["author"] = "manuelbv"
+        document["author"] = "alice"
         document["creation-date"] = "2026-09-20 00:00:00"
         document["last-modified-date"] = "2026-10-04 00:05:17"
         manifest_path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
         result = self.wolf("pdk", "info", "flatpdk")
         self.assert_success(result)
-        self.assertIn("manuelbv", result.stdout)
+        self.assertIn("alice", result.stdout)
         self.assertIn("2026-09-20 00:00:00", result.stdout)
         self.assertIn("2026-10-04 00:05:17", result.stdout)
 

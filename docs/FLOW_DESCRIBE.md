@@ -15,7 +15,7 @@ writes it anywhere; it only ever prints to stdout.
 
 ```bash
 wolf flow describe <package-id> --json > flow.json
-wolf flow describe flow/cern-tsmc28-efpga-fabric    # human-readable
+wolf flow describe flow/my-flow    # human-readable
 ```
 
 ## Schema `wolf.flow-describe/v1`
@@ -23,9 +23,9 @@ wolf flow describe flow/cern-tsmc28-efpga-fabric    # human-readable
 ```json
 {
   "schema": "wolf.flow-describe/v1",
-  "package": "flow/cern-tsmc28-efpga-fabric",
-  "revision": "cern-v5.0.0-wolf-adapter",
-  "description": "CERN TSMC28 eFPGA fabric flow",
+  "package": "flow/my-flow",
+  "revision": "v1.0.0",
+  "description": "Example synthesis and place-and-route flow",
   "backend": "cadence-flowtool",
   "technology": null,
   "stages": [

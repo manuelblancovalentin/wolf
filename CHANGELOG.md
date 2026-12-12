@@ -293,7 +293,7 @@ shell/flow files are listed here, newest first.
 Changes since the previously installed build (`0.1.0.dev0`):
 
 - `wolf activate`/`wolf deactivate`: the `«env»` prompt marker in both Bash
-  and zsh now hides itself while kona's `proj` is drawing its own wolf token
+  and zsh now hides itself while another prompt manager is drawing its own wolf token
   in the same prompt, and reappears once `proj` stops drawing it or once the
   environment is deactivated. Recomputed on every prompt, not frozen at
   activation.

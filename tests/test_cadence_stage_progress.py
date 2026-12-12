@@ -1,7 +1,7 @@
 """Stage and step progress for a YAML-native Flowtool flow: a running
 stage's own elapsed time, feature-gated subflow members, and flows a
 stage starts with `schedule_flow` (its report flow). The fixture mirrors
-the record formats of a real CERN-flow run (efpga_fabric.10)."""
+the record formats of a real project-flow run (design_core.10)."""
 
 import json
 import os
@@ -47,7 +47,7 @@ flows:
             - block_start:
             - block_finish:
   init_design_requirements:
-    args: -owner cern -tool innovus
+    args: -owner site -tool innovus
     steps:
       - set_ocv:
       - tmr_set_place_distance:

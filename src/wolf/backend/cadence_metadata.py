@@ -6,7 +6,7 @@ as `timing.hold.histogram` or `design.floorplan.image` carries no value
 of its own, only a reference `{"metadata": {"id": "<uuid>"}, "name":
 ...}` into the document's top-level `metadata` object, keyed by type
 (`histogram`, `imageplot`, `timing_data`) and then by uuid. Confirmed
-against a real run (efpga_fabric.9: 20 histogram, 9 imageplot, 7
+against a real run (one real run: 20 histogram, 9 imageplot, 7
 timing_data entries, every one referenced from a named metric).
 
 Entry formats, as found in that run:

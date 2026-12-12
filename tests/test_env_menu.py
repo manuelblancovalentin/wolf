@@ -488,8 +488,8 @@ class EnvWizardEndToEndTests(unittest.TestCase):
         _ProjectScanScreen's own docstring); picking a design out of it
         prefills RTL sources, design name/top, and constraints in one
         shot, matching the real tree shape found in
-        sandboxes/manuelbv/wolf_tutorials/ALU (per-design subdirectories
-        for hdl, but a flat <design>.constraints.sdc file)."""
+        a real legacy project (per-design subdirectories for hdl, but a
+        flat <design>.constraints.sdc file)."""
         existing_root = self.root / "existing"
         hdl_dir = existing_root / "inputs" / "hdl" / "top"
         hdl_dir.mkdir(parents=True)

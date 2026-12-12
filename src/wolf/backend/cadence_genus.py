@@ -3063,7 +3063,7 @@ def flow_current_name(flow_template: Path) -> str:
     exists yet, which `wolf run --plan` and shell completion both need.
 
     `flow_current:` is sometimes a YAML list rather than a single name
-    -- CERN's hep-digital-flow-tsmc-28nm recipe runs several top flows
+    -- a project flow recipe can run several top flows
     in sequence (`[synthesis, implementation, export, signoff_checks]`)
     instead of naming one single container flow. That case returns the
     literal string "flow_current" -- the same synthetic container name
@@ -3141,7 +3141,7 @@ def _flow_yaml_membership_and_flags(
     for a project flow package that declares its own flow structure
     directly in a rendered flow.<design>.yaml's `flows:` key (steps
     nested as single-key mappings), rather than in Tcl `create_flow`
-    calls -- confirmed real for CERN's hep-digital-flow-tsmc-28nm
+    calls -- confirmed real for a project
     recipe. `derive_stage_order`'s own `-skip_metric`-in-args
     convention for telling a pure container from a real stage carries
     over unchanged: a flow's `args:` text (e.g. "-tool innovus

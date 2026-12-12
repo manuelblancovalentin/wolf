@@ -149,7 +149,7 @@ class CheckReportParsingTests(unittest.TestCase):
         # count/status, never report text.
         _write(
             self.root / "mydesign.conn.rpt",
-            "Net LIBRARYNET_42 no driver at /asic/Library/not/real\n"
+            "Net LIBRARYNET_42 no driver at /vendor/Library/not/real\n"
             "\n"
             "Summary\n"
             "    1 total violation(s)\n"
@@ -160,7 +160,7 @@ class CheckReportParsingTests(unittest.TestCase):
             result, {"lvs": {"status": "fail", "violations": 1, "report": "mydesign.conn.rpt"}},
         )
         self.assertNotIn("LIBRARYNET_42", json.dumps(result))
-        self.assertNotIn("/asic/Library", json.dumps(result))
+        self.assertNotIn("/vendor/Library", json.dumps(result))
 
 
 class BuildDigestTests(unittest.TestCase):
@@ -321,13 +321,13 @@ class BuildDigestTests(unittest.TestCase):
     def test_a_library_looking_string_never_reaches_the_digest(self):
         _write(
             self.run_directory / "mydesign.conn.rpt",
-            "Net LIBRARYNET_99 driven from /asic/Library/foo\n\nSummary\n    1 total violation(s)\nEnd Summary\n",
+            "Net LIBRARYNET_99 driven from /vendor/Library/foo\n\nSummary\n    1 total violation(s)\nEnd Summary\n",
         )
         context = _context(self.root, run_directory=self.run_directory)
         digest = build_digest(context, self.run_directory, run_number="3")
         rendered = json.dumps(digest)
         self.assertNotIn("LIBRARYNET_99", rendered)
-        self.assertNotIn("/asic/Library", rendered)
+        self.assertNotIn("/vendor/Library", rendered)
 
     def test_digest_never_exceeds_the_size_cap(self):
         context = _context(self.root, run_directory=self.run_directory)

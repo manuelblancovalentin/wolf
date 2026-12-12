@@ -260,8 +260,8 @@ own) can still override the template pair via the same
 backend:
   cadence-flowtool:
     flowtool:
-      setup_template: /asic/flows/wolf-registry/flowtool/tsmc65.setup.yaml.template
-      flow_template: /asic/flows/wolf-registry/flowtool/tsmc65.flow.yaml.template
+      setup_template: /path/to/site-flows/flowtool/setup.yaml.template
+      flow_template: /path/to/site-flows/flowtool/flow.yaml.template
 ```
 
 WOLF's own `design_name`/`tracks`/`vths`/`metal_stack`/catalog injection
@@ -481,7 +481,7 @@ inspect a resumed run (e.g. `gui_show`) once it finishes.
 
 Before trusting `-from`/`-to` resume on a design that takes hours, prove the
 write_db/read_db bridge on a small, fast stub design first (this must be
-run on Kona against real Flowtool/Genus -- nothing here can validate it):
+run against real Flowtool/Genus -- nothing in the test suite can validate it):
 
 ```bash
 wolf run --environment my-stub-environment -from elaborate -to syn_generic
@@ -591,14 +591,14 @@ flat `timing.libraries` list:
 ```yaml
 metadata:
   technology:
-    name: tsmc65
+    name: my-process
     timing:
       corners:
         typical:
-          libraries: [Front_End/.../tcbn65lplvttc1d0_ecsm.lib, ...]
+          libraries: [lib/cells_typical.lib, ...]
         worst_case:
-          libraries: [Front_End/.../tcbn65lplvtwc_ecsm.lib, ...]
-          qrc_tech_file: PVS_QRC/.../qrcTechFile   # optional, per corner
+          libraries: [lib/cells_worst.lib, ...]
+          qrc_tech_file: qrc/qrcTechFile   # optional, per corner
 ```
 
 `timing.corners` and `timing.libraries` are mutually exclusive -- declare
@@ -612,10 +612,10 @@ is active for both setup and hold checks in the generated
 slow/fast from its name or voltage, so this is the conservative default
 (check timing against all of them, for both checks).
 
-This is the fix for the real failure mode a single flat list has: TSMC-style
-split liberty files often reuse the same cell names across what are actually
-different corners (e.g. a `*tc1d0*` "typical" file and a `*wc*` "worst case"
-file both defining `AN4D2LVT`). Genus's library loader silently resolves a
+This is the fix for the real failure mode a single flat list has: split
+liberty files often reuse the same cell names across what are actually
+different corners (e.g. a "typical" file and a "worst case" file that both
+define the same cell). Genus's library loader silently resolves a
 same-named collision by keeping the first-loaded definition and discarding
 the rest (`LBR-22`), so a flat multi-file list that mixes corners discards
 an entire corner's cells without raising an error -- timing then reflects
@@ -688,7 +688,7 @@ constraints:
       port: clk_i
       period_ps: 10000
   files:
-    - ./constraints/efpga_exceptions.sdc
+    - ./constraints/exceptions.sdc
   lines:
     - 'set_case_analysis 0 [get_ports test_mode]'
 ```
@@ -1492,5 +1492,5 @@ No licensed-tool execution is part of the local unit suite: the shared
 see `tests/test_cadence_genus.py`'s `GenusFlowTclSyntaxTests`), not real
 Flowtool. Real Flowtool/Genus execution, and in particular the
 checkpoint/resume behavior this document describes, can only be validated
-on Kona -- see
+against a real installation -- see
 [Validating this before a real, expensive run](#validating-this-before-a-real-expensive-run).

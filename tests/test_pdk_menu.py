@@ -1176,13 +1176,13 @@ class PdkMenuEndToEndTests(unittest.TestCase):
         async def drive():
             app = PdkMenuApp("smoketest", self.manifest_path, data, is_new=True)
             async with app.run_test() as pilot:
-                with patch.dict(os.environ, {"USER": "manuelbv"}):
+                with patch.dict(os.environ, {"USER": "alice"}):
                     await pilot.press("s")
                     await pilot.pause()
 
         asyncio.run(drive())
         first = yaml.safe_load(self.manifest_path.read_text(encoding="utf-8"))
-        self.assertEqual(first["author"], "manuelbv")
+        self.assertEqual(first["author"], "alice")
         self.assertIn("creation-date", first)
         self.assertIn("last-modified-date", first)
         created = first["creation-date"]
@@ -1197,7 +1197,7 @@ class PdkMenuEndToEndTests(unittest.TestCase):
         asyncio.run(drive_again())
         second = yaml.safe_load(self.manifest_path.read_text(encoding="utf-8"))
         # Re-saving an existing manifest never re-stamps author/creation-date.
-        self.assertEqual(second["author"], "manuelbv")
+        self.assertEqual(second["author"], "alice")
         self.assertEqual(second["creation-date"], created)
         self.assertIn("last-modified-date", second)
 

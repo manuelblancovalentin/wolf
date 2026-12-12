@@ -29,6 +29,22 @@ class ShellInitTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self._run("shell-init", "fish")
 
+    def test_the_printed_code_calls_the_command_that_printed_it_by_full_path(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            versioned = Path(directory) / "wolf-0.2.0"
+            versioned.write_text("#!/bin/sh\n")
+            with mock.patch("wolf.shell.sys.argv", [str(versioned), "shell-init", "bash"]):
+                _, output = self._run("shell-init", "bash")
+        self.assertIn(f'    {versioned} "$@"', output)
+        self.assertNotIn('command wolf "$@"', output)
+
+    def test_run_any_other_way_it_keeps_the_plain_command_name(self):
+        with mock.patch("wolf.shell.sys.argv", ["python -m wolf.cli"]):
+            _, output = self._run("shell-init", "bash")
+        self.assertIn('command wolf "$@"', output)
+
     def test_the_output_is_valid_shell_code(self):
         import subprocess
         for shell in ("bash",):

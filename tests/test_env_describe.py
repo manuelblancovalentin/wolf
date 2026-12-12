@@ -50,7 +50,7 @@ class SafeValueTests(unittest.TestCase):
             self.assertEqual(safe_value(str(outside), project_root), "hidden")
 
     def test_a_library_looking_path_becomes_the_library_marker_even_inside_the_project(self):
-        self.assertEqual(safe_value("/asic/Library/cells/foo.lib"), "<library>")
+        self.assertEqual(safe_value("/vendor/Library/cells/foo.lib"), "<library>")
         self.assertEqual(safe_value("/ip/vendor/thing"), "<library>")
 
     def test_no_project_root_and_outside_path_is_hidden_not_an_error(self):
@@ -70,10 +70,10 @@ class BuildDescriptionTests(unittest.TestCase):
 
     def test_a_library_value_never_reaches_the_description_as_a_real_path(self):
         description = build_description(
-            "demo", {"CONSTRAINTS_FILE": "/asic/Library/secret/path.sdc"},
+            "demo", {"CONSTRAINTS_FILE": "/vendor/Library/secret/path.sdc"},
         )
         rendered = json.dumps(description)
-        self.assertNotIn("/asic/Library/secret", rendered)
+        self.assertNotIn("/vendor/Library/secret", rendered)
         self.assertEqual(description["variables"]["CONSTRAINTS_FILE"], "<library>")
 
     def test_seventy_variables_all_come_through_sanitized(self):
@@ -124,7 +124,7 @@ class EnvDescribeCliTests(unittest.TestCase):
             "  DESIGN_NAME: demo_design\n"
             "  VTHS: rvt\n"
             "  LEAK: \"$HOME/secret path\"\n"
-            "  LIBRARY_PATH: /asic/Library/not/real.lib\n",
+            "  LIBRARY_PATH: /vendor/Library/not/real.lib\n",
             encoding="utf-8",
         )
 
@@ -141,7 +141,7 @@ class EnvDescribeCliTests(unittest.TestCase):
     def test_describe_json_sanitizes_and_never_leaks_the_planted_strings(self):
         result = self.wolf("env", "describe", "demo", "--json")
         self.assertEqual(result.returncode, 0, msg=result.stderr)
-        self.assertNotIn("/asic/Library", result.stdout)
+        self.assertNotIn("/vendor/Library", result.stdout)
         self.assertNotIn("secret", result.stdout)
         data = json.loads(result.stdout)
         self.assertEqual(data["variables"]["LEAK"], "hidden")

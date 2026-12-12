@@ -194,6 +194,6 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         "describe",
         help="describe a flow package's own real stage/step structure and step bodies",
     )
-    describe_parser.add_argument("package", help="flow package id, e.g. flow/cern-tsmc28-efpga-fabric")
+    describe_parser.add_argument("package", help="flow package id, e.g. flow/my-flow")
     describe_parser.add_argument("--json", action="store_true", help="emit wolf.flow-describe/v1 JSON")
     describe_parser.set_defaults(handler=command_describe, ui_kind="flow", ui_section="Flow description")
