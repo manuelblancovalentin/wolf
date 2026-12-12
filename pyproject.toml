@@ -64,7 +64,7 @@ packages = ["src/wolf"]
 "skills" = "share/wolf/skills"
 
 [tool.hatch.build.targets.sdist]
-exclude = ["/.claude", "/build", "/dist", "/wolf-venv", "/.pytest_cache", "/.ruff_cache", "**/__pycache__", "*.egg-info"]
+exclude = ["/.claude", "/AGENTS.md", "/wolf-latest-Linux-x86_64.sh", "/build", "/dist", "/wolf-venv", "/.pytest_cache", "/.ruff_cache", "**/__pycache__", "*.egg-info"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
