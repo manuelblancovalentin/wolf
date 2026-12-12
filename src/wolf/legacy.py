@@ -5,10 +5,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import subprocess
-import sys
 from typing import Optional, Sequence
 
 from wolf.paths import state_root
+from wolf.resources import data_root
 
 
 class LegacyCommandError(RuntimeError):
@@ -16,22 +16,12 @@ class LegacyCommandError(RuntimeError):
 
 
 def _legacy_root() -> Path:
-    configured = os.environ.get("WOLF_LEGACY_ROOT")
-    candidates = []
-    if configured:
-        candidates.append(Path(configured).expanduser())
-
-    # Source and editable installs.
-    candidates.append(Path(__file__).resolve().parents[2])
-    # Conventional data-files location for a regular installation.
-    candidates.append(Path(sys.prefix) / "share" / "wolf")
-
-    for candidate in candidates:
-        if (candidate / "bin" / "wolf.env").is_file():
-            return candidate.resolve()
-    raise LegacyCommandError(
-        "WOLF's legacy compatibility files could not be located; reinstall WOLF"
-    )
+    root = data_root("bin/wolf.env")
+    if root is None:
+        raise LegacyCommandError(
+            "WOLF's legacy compatibility files could not be located; reinstall WOLF"
+        )
+    return root
 
 
 def run_env(arguments: Sequence[str], *, environment_name: Optional[str] = None) -> None:

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import sys
 
 from wolf.config import ConfigStore, wolf_cache_root, wolf_data_root
+from wolf.resources import data_path
 
 
 def state_root() -> Path:
@@ -59,17 +59,9 @@ def builtin_flow_root(name: str) -> Path:
     bundled default; an environment whose flow package is installed uses
     that package's own content path instead.
     """
-    configured = os.environ.get("WOLF_LEGACY_ROOT")
-    candidates = []
-    if configured:
-        candidates.append(Path(configured).expanduser() / "flows" / name)
-    # Source and editable installs.
-    candidates.append(Path(__file__).resolve().parents[2] / "flows" / name)
-    # Conventional data-files location for a regular installation.
-    candidates.append(Path(sys.prefix) / "share" / "wolf" / "flows" / name)
-    for candidate in candidates:
-        if candidate.is_dir():
-            return candidate.resolve()
+    found = data_path(f"flows/{name}")
+    if found is not None and found.is_dir():
+        return found
     raise FileNotFoundError(
         f"WOLF's built-in {name!r} flow scripts could not be located; reinstall WOLF"
     )

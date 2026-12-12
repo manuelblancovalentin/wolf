@@ -10,6 +10,7 @@ from typing import Any, Mapping, Optional
 import yaml
 
 from wolf import __version__
+from wolf.resources import data_path
 from wolf.package.model import PACKAGE_KINDS, PackageId, PackageManifest, PackageSource
 
 
@@ -25,9 +26,9 @@ def registry_root() -> Path:
     configured = os.environ.get("WOLF_REGISTRY")
     if configured:
         return Path(configured).expanduser().resolve()
-    source_tree = Path(__file__).resolve().parents[3] / "registry"
-    if source_tree.is_dir():
-        return source_tree
+    bundled = data_path("registry")
+    if bundled is not None and bundled.is_dir():
+        return bundled
     return Path(sysconfig.get_path("data")) / "share" / "wolf" / "registry"
 
 

@@ -7,15 +7,17 @@ import os
 import subprocess
 import sysconfig
 
+from wolf.resources import data_path
+
 
 BEGIN = "# >>> WOLF shell integration >>>"
 END = "# <<< WOLF shell integration <<<"
 
 
 def integration_path(shell: str = "bash") -> Path:
-    source = Path(__file__).resolve().parents[2] / "shell" / f"wolf.{shell}"
-    if source.is_file():
-        return source
+    found = data_path(f"shell/wolf.{shell}")
+    if found is not None:
+        return found
     return Path(sysconfig.get_path("data")) / "share" / "wolf" / "shell" / f"wolf.{shell}"
 
 
