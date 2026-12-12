@@ -16,6 +16,14 @@ authors:
     orcid: "https://orcid.org/0000-0002-5298-6225"
     affiliation: Northwestern University
 license: MIT
+doi: 10.5281/zenodo.25112999
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.25112999
+    description: All versions (concept DOI)
+  - type: doi
+    value: 10.5281/zenodo.25113000
+    description: wolf-eda 0.2.0a1
 version: 0.2.0a1
 date-released: "2026-12-11"
 repository-code: "https://github.com/manuelblancovalentin/wolf"
