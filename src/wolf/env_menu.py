@@ -37,8 +37,6 @@ from textual.widgets import (
 from textual.widgets.option_list import Option
 from textual.widgets.tree import TreeNode
 
-_RTL_SUFFIXES = (".v", ".sv", ".vhd", ".vhdl")
-
 from wolf.backend import backend_names
 from wolf.backend.cadence_genus_setup import (
     design_setup_path, flow_design_setup_keys, load_design_setup,
@@ -60,6 +58,8 @@ from wolf.project_tree import (
     PER_DESIGN_INPUT_CATEGORIES, ProjectTreeScan, link_environment_file, scaffold_project_tree,
     scan_design, scan_project_tree,
 )
+
+_RTL_SUFFIXES = (".v", ".sv", ".vhd", ".vhdl")
 
 
 _MODULE_RE = re.compile(r"^\s*module\s+([A-Za-z_][A-Za-z0-9_$]*)", re.MULTILINE)

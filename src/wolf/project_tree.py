@@ -236,7 +236,6 @@ def scan_design(root: Path, design: str) -> DesignScan:
     picked (not for every candidate the shallow scan found -- that would
     mean walking every design's full file tree just to populate a
     picker)."""
-    inputs_dir = root / "inputs"
     tree = scan_project_tree(root)
 
     hdl_dir = tree.categories["hdl"].designs.get(design)

@@ -33,7 +33,7 @@ def create_or_validate(source: Path, target: Path) -> None:
             stream.write(updated_contents)
     except FileExistsError:
         if not has_1050_ps_clock(target.read_text(encoding="utf-8")):
-            raise ValueError(f"concurrent target does not contain a 1050 ps clock: {target}")
+            raise ValueError(f"concurrent target does not contain a 1050 ps clock: {target}") from None
 
 
 def main(argv: Optional[Iterable[str]] = None) -> int:

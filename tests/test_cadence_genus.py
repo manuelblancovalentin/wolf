@@ -12,7 +12,7 @@ import yaml
 from wolf.backend.cadence_genus import (
     FLOW_GENUS_SYN_GENERIC, FLOW_GENUS_SYN_MAP, FLOW_GENUS_SYN_OPT,
     _RUN_MANIFEST_VOLATILE_KEYS, _extract_step_bodies, _force_freeze_run_manifest, _period_ns,
-    _tcl_quote, bundled_flow_digest, flow_descendant_steps, flow_step_digests,
+    bundled_flow_digest, flow_descendant_steps, flow_step_digests,
     prepare_genus_inputs,
 )
 from wolf.backend.cadence_genus_setup import design_setup_path, write_design_setup

@@ -222,7 +222,7 @@ def freeze_run_manifest(
             raise ValueError(
                 f"allocated run already has different immutable provenance: {destination}; "
                 "select a new run identity"
-            )
+            ) from None
     return destination
 
 

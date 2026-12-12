@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from wolf.cell_browser import (
-    CellInfo, analysis_view_names_for_technology, cells_for_technology,
+    analysis_view_names_for_technology, cells_for_technology,
     routing_layers_for_technology,
 )
 from wolf.context import CatalogFileList, ResolvedTechnology, ResolvedTimingCorner

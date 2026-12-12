@@ -1,9 +1,9 @@
 import json
 import os
 from pathlib import Path
-import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -15,6 +15,13 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WOLF_ENV = REPO_ROOT / "src" / "wolf" / "_data" / "bin" / "wolf.env"
 WOLF_RUN = REPO_ROOT / "src" / "wolf" / "_data" / "bin" / "wolf.run"
+
+
+def _with_this_interpreter(path: str) -> str:
+    """The Bash runner calls `python3`; it must be the interpreter running
+    the tests (the one with WOLF's dependencies), not whichever python3
+    the caller's PATH happens to list first."""
+    return str(Path(sys.executable).parent) + os.pathsep + path
 
 
 class TemporaryWolfHome(unittest.TestCase):
@@ -33,6 +40,7 @@ class TemporaryWolfHome(unittest.TestCase):
         for name in ("WOLF_HOME", "WOLF_ENV_DIR", "WOLF_ENV_NAME"):
             env.pop(name, None)
         env["HOME"] = str(self.home)
+        env["PATH"] = _with_this_interpreter(env.get("PATH", ""))
         if extra_env:
             env.update(extra_env)
         return subprocess.run(
@@ -153,7 +161,7 @@ sys.exit(exit_code)
         self.base_env.update(
             {
                 "HOME": str(self.home),
-                "PATH": str(self.stub_bin) + os.pathsep + os.environ.get("PATH", ""),
+                "PATH": str(self.stub_bin) + os.pathsep + _with_this_interpreter(os.environ.get("PATH", "")),
                 "WORKSPACE_DIR": str(self.workspace),
                 "DESIGN_NAME": "environment_design",
                 "PROCESS": "ENV_PROCESS",

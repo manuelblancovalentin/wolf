@@ -7,7 +7,6 @@ from unittest.mock import patch
 import yaml
 
 from wolf.backend.orfs_native import prepare_native_orfs
-from wolf.context import ResolvedContext
 from wolf.environment import load_environment, resolve_declarative_environment
 
 

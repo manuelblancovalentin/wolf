@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import yaml
 from textual.app import App
-from textual.widgets import Input, OptionList, Static
+from textual.widgets import Input, OptionList
 
 from wolf.backend.cadence_genus_setup import design_setup_path
 from wolf.env_menu import EnvWizardApp, _BrowseScreen, _scan_modules

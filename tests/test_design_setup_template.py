@@ -54,8 +54,6 @@ class RenderWolfSectionTests(unittest.TestCase):
                 index for index, line in enumerate(stanza_lines)
                 if line.startswith(f"# {spec.key}:")
             )
-            uncommented = [line[1:].lstrip() if line[1:2] == " " else line[1:]
-                           for line in stanza_lines[key_line_index:]]
             # Re-add the key's own two-space YAML indent for any
             # continuation line (the stanza strips a leading "#" only).
             rebuilt = [stanza_lines[key_line_index][2:]]

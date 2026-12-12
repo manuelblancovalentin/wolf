@@ -8,7 +8,7 @@ from unittest.mock import patch
 import yaml
 
 from wolf.environment import _technology_inputs
-from wolf.package.registry import PackageRegistry, load_manifest
+from wolf.package.registry import load_manifest
 from wolf.pdk_menu import PdkMenuApp, _default_document, open_pdk_menu
 from textual.widgets import Input, OptionList, Static
 
@@ -1296,7 +1296,7 @@ class BrowseFilesScreenNavigationTests(unittest.TestCase):
 
     def test_regex_filter_narrows_bulk_add_and_clears_with_empty_pattern(self):
         from textual.app import App, ComposeResult
-        from textual.widgets import DirectoryTree, Input
+        from textual.widgets import Input
         from wolf.pdk_menu import _BrowseFilesScreen
 
         corners = self.root / "corners"

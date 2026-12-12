@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from wolf.backend.cadence_genus import STAGE_ORDER, genus_run_checks, genus_run_qor, stage_attempt_counts
+from wolf.backend.cadence_genus import STAGE_ORDER, genus_run_checks, stage_attempt_counts
 from wolf.context import ResolvedContext, ResolvedTechnology
 from wolf.digest import DIGEST_SCHEMA, _SIZE_CAP_BYTES, build_digest, write_digest
 

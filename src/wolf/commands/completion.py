@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Iterable
+from typing import Optional
 
 from wolf.backend import backend_names
 from wolf.commands.env import _environment_names

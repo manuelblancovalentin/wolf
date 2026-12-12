@@ -13,7 +13,6 @@ from wolf.backend.cadence_genus import (
     GenusValidation, _requires_physical_views, _resolve_stage_range, prepare_genus_inputs,
     run_genus, validate_genus,
 )
-from wolf.context import ResolvedTechnology
 from wolf.environment import load_environment, resolve_declarative_environment
 
 

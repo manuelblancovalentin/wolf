@@ -149,7 +149,7 @@ def build_digest(
             if log_path.is_file():
                 stage_entry["log"] = log_path.name
         stages.append(stage_entry)
-        for kind, fields in qor.get(stage.name, {}).items():
+        for fields in qor.get(stage.name, {}).values():
             for key, value in fields.items():
                 mapped = _STAGE_QOR_METRIC_MAP.get(key)
                 if mapped is None:
