@@ -1,0 +1,29 @@
+cff-version: 1.2.0
+message: >-
+  If you use WOLF in your research, please cite it using these metadata. Each released version
+  is archived on Zenodo; cite the version you used.
+type: software
+title: "WOLF: reproducible environments and run tracking for ASIC implementation flows"
+abstract: >-
+  WOLF composes a design, a process, a flow and a backend into one resolved, reproducible
+  environment, and records every implementation run as a numbered, immutable, inspectable
+  record with snapshots, history, stage status and a live monitor. It drives Cadence
+  Flowtool, Genus and Innovus, or OpenROAD flow scripts with Yosys and OpenROAD in a
+  container, without reimplementing either.
+authors:
+  - given-names: Manuel
+    family-names: Blanco Valentin
+    orcid: "https://orcid.org/0000-0002-5298-6225"
+    affiliation: Northwestern University
+license: MIT
+version: 0.1.14
+date-released: "2026-12-07"
+repository-code: "https://github.com/manuelblancovalentin/wolf"
+url: "https://github.com/manuelblancovalentin/wolf"
+keywords:
+  - ASIC
+  - physical design
+  - EDA
+  - workflow management
+  - reproducibility
+  - research software
